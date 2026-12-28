@@ -1,0 +1,26 @@
+[Unit]
+Description=Antigravity Ops Telegram Bot v2 (agy-bot)
+After=network-online.target docker.service
+Wants=network-online.target docker.service
+
+[Service]
+Type=simple
+User=agy-bot
+Group=agy-bot
+WorkingDirectory=/opt/agy-bot-v2
+EnvironmentFile=/etc/agy-bot/agy-bot.env
+ExecStart=/opt/agy-bot-v2/.venv/bin/python -m bot_core.main
+Restart=always
+RestartSec=3
+TimeoutStopSec=20
+
+# Security hardening (OS trust boundary: agy-bot owns SSH keys & DB; agy-agent runs isolated)
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/agy-bot /var/lib/agy-agent/topics /var/lib/agy-agent/infra-ssot
+ReadOnlyPaths=/etc/agy-bot
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,51 @@
+btn_sudo_once: "✅ 1 раз"
+btn_sudo_host: "✅ {host} · 1ч"
+btn_sudo_topic: "✅ Все хосты в топике"
+btn_sudo_global: "🌐 Везде (до сброса)"
+btn_sudo_deny: "❌ Отклонить"
+btn_sudo_revoke: "🔒 Сбросить sudo"
+btn_panel_topic_on: "🔓 Разрешить на весь топик"
+btn_panel_topic_off: "✅ Топик: все хосты"
+btn_panel_global_on: "🌐 Глобально: ВЫКЛ (вкл)"
+btn_panel_global_off: "🌐 Глобально: ВКЛ (выкл)"
+btn_panel_revoke_all: "🔒 Сбросить все права sudo"
+
+sudo_prompt: |
+  🔐 <b>Запрос sudo на <code>{host}</code></b>
+  <pre>{command}</pre>
+  <i>Ожидание: {ttl_sec}с</i>
+sudo_decision_once: "✅ Разрешено (1 раз)"
+sudo_decision_host: "✅ Разрешено на хосте (1ч)"
+sudo_decision_topic: "✅ Разрешено на все хосты в топике"
+sudo_decision_global: "🌐 Разрешено глобально (до сброса)"
+sudo_decision_deny: "❌ Отклонено владельцем"
+sudo_decision_expired: "⏱ Истекло время ожидания"
+sudo_status: |
+  🔐 <b>Статус sudo (топик #{topic_id})</b>
+  • Глобально: {global_state}
+  • Весь топик: {topic_state}
+  • Отдельные хосты (TTL): {hosts}
+
+  <i>Хосты с политикой ask_always всегда запрашивают подтверждение.</i>
+sudo_state_global_on: "🟢 ВКЛ (все топики и хосты)"
+sudo_state_topic_on: "🟢 ВКЛ (все хосты в этом топике)"
+sudo_state_off: "⚪️ ВЫКЛ"
+sudo_hosts_none: "нет"
+sudo_notice_topic_on: "✅ Sudo разрешен на <b>все хосты в этом топике</b> до сброса."
+sudo_notice_off: "🔒 Все активные разрешения sudo (топик + глобально) сброшены."
+sudo_notice_global_on: "🌐 Глобальный режим sudo <b>ВКЛЮЧЕН</b> (до /sudo off)."
+sudo_notice_global_off: "🔒 Глобальный режим sudo <b>ВЫКЛЮЧЕН</b>."
+
+cb_owner_only: "⛔️ Только владелец"
+cb_accepted: "Принято"
+cb_expired: "Запрос уже устарел"
+cb_updated: "Обновлено"
+
+hosts_empty: "🖥 Управляемых хостов пока нет."
+hosts_header: "🖥 <b>Хосты:</b>"
+automations_empty: "⏱ Активных сенсоров и таймеров нет."
+automations_header: "⏱ <b>Активные автоматизации:</b>"
+session_reset: "✨ Сессия в этом топике сброшена. Следующее сообщение начнет чистый контекст."
+turn_cancel_sent: "🛑 Отправлен сигнал отмены активного хода."
+btw_usage: "Использование: <code>/btw ваш вопрос</code>"
+btw_no_session: "В этом топике еще нет активной сессии для /btw."

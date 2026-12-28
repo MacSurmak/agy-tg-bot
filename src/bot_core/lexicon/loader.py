@@ -1,9 +1,10 @@
 """YAML locale loader with startup key and placeholder parity verification.
 
 Responsibility:
-    Loads modular YAML files (`common.yaml`, `admin.yaml`, `errors.yaml`) for every
-    configured language, validates them against `LexiconSchema`, and verifies that
-    every `{placeholder}` set matches identically across all languages.
+    Loads modular YAML files (`common.yaml`, `admin.yaml`, `errors.yaml`,
+    `ops.yaml`) for every configured language, validates them against
+    `LexiconSchema`, and verifies that every `{placeholder}` set matches
+    identically across all languages.
 
 Invariants:
     - Explicit file list (zero `glob`/`rglob` filesystem heuristics).
@@ -29,7 +30,7 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from bot_core.domain.exceptions import LexiconValidationError
 from bot_core.lexicon.schema import LexiconSchema
 
-_LOCALE_SECTIONS: Final[tuple[str, ...]] = ("common", "admin", "errors")
+_LOCALE_SECTIONS: Final[tuple[str, ...]] = ("common", "admin", "errors", "ops")
 _LOCALE_MAPPING_ADAPTER: Final[TypeAdapter[dict[str, str]]] = TypeAdapter(dict[str, str])
 
 
@@ -49,6 +50,7 @@ def _flatten_templates(schema: LexiconSchema) -> dict[str, str]:
         ("common", schema.common),
         ("admin", schema.admin),
         ("errors", schema.errors),
+        ("ops", schema.ops),
     )
     for section_name, section_model in sections:
         for field_name in type(section_model).model_fields:

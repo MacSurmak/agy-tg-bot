@@ -109,9 +109,57 @@ class ErrorsLexicon(_LexiconSection):
     unexpected_error: str = Field(min_length=1)
 
 
+class OpsLexicon(_LexiconSection):
+    """Antigravity Ops multi-host sudo, host inventory, automations, and session texts."""
+
+    btn_sudo_once: str = Field(min_length=1)
+    btn_sudo_host: str = Field(min_length=1)
+    btn_sudo_topic: str = Field(min_length=1)
+    btn_sudo_global: str = Field(min_length=1)
+    btn_sudo_deny: str = Field(min_length=1)
+    btn_sudo_revoke: str = Field(min_length=1)
+    btn_panel_topic_on: str = Field(min_length=1)
+    btn_panel_topic_off: str = Field(min_length=1)
+    btn_panel_global_on: str = Field(min_length=1)
+    btn_panel_global_off: str = Field(min_length=1)
+    btn_panel_revoke_all: str = Field(min_length=1)
+
+    sudo_prompt: str = Field(min_length=1)
+    sudo_decision_once: str = Field(min_length=1)
+    sudo_decision_host: str = Field(min_length=1)
+    sudo_decision_topic: str = Field(min_length=1)
+    sudo_decision_global: str = Field(min_length=1)
+    sudo_decision_deny: str = Field(min_length=1)
+    sudo_decision_expired: str = Field(min_length=1)
+    sudo_status: str = Field(min_length=1)
+    sudo_state_global_on: str = Field(min_length=1)
+    sudo_state_topic_on: str = Field(min_length=1)
+    sudo_state_off: str = Field(min_length=1)
+    sudo_hosts_none: str = Field(min_length=1)
+    sudo_notice_topic_on: str = Field(min_length=1)
+    sudo_notice_off: str = Field(min_length=1)
+    sudo_notice_global_on: str = Field(min_length=1)
+    sudo_notice_global_off: str = Field(min_length=1)
+
+    cb_owner_only: str = Field(min_length=1)
+    cb_accepted: str = Field(min_length=1)
+    cb_expired: str = Field(min_length=1)
+    cb_updated: str = Field(min_length=1)
+
+    hosts_empty: str = Field(min_length=1)
+    hosts_header: str = Field(min_length=1)
+    automations_empty: str = Field(min_length=1)
+    automations_header: str = Field(min_length=1)
+    session_reset: str = Field(min_length=1)
+    turn_cancel_sent: str = Field(min_length=1)
+    btw_usage: str = Field(min_length=1)
+    btw_no_session: str = Field(min_length=1)
+
+
 class LexiconSchema(_LexiconSection):
     """Complete typed UI string bundle for a single language."""
 
     common: CommonLexicon
     admin: AdminLexicon
     errors: ErrorsLexicon
+    ops: OpsLexicon

@@ -40,7 +40,9 @@ class SudoApprovalDecision(StrEnum):
     """Owner decision returned from an interactive Telegram sudo approval card."""
 
     ALLOW_ONCE = "allow_once"
-    ALLOW_TTL = "allow_ttl"
+    ALLOW_HOST = "allow_host"
+    ALLOW_TOPIC_ALL = "allow_topic_all"
+    ALLOW_GLOBAL = "allow_global"
     DENY = "deny"
     EXPIRED = "expired"
 

@@ -36,6 +36,8 @@ def test_repo_locales_load_with_full_parity(test_lexicon: LexiconRegistry) -> No
     en = test_lexicon.get("en")
     assert "{name}" in ru.common.main_menu_title
     assert "{name}" in en.common.main_menu_title
+    assert "{host}" in ru.ops.sudo_prompt
+    assert "{host}" in en.ops.sudo_prompt
     assert test_lexicon.get("de") == ru
 
 
@@ -49,7 +51,7 @@ def test_placeholder_mismatch_raises_validation_error(tmp_path: Path) -> None:
         lang_dir.mkdir(parents=True)
         # Copy real locales as baseline, then overwrite common.yaml key
         src_root = Path(__file__).resolve().parent.parent / "locales" / lang
-        for section in ("common", "admin", "errors"):
+        for section in ("common", "admin", "errors", "ops"):
             content = (src_root / f"{section}.yaml").read_text(encoding="utf-8")
             if section == "common" and lang == "en":
                 content = content.replace("{name}", "{wrong_var}")
@@ -78,6 +80,7 @@ def test_placeholder_mismatch_raises_validation_error(tmp_path: Path) -> None:
 def test_plural_ru(count: int, expected: str) -> None:
     """Selects grammatically correct Russian plural forms across edge cases."""
     assert plural_ru(count, ("день", "дня", "дней")) == expected
+
 
 @pytest.mark.asyncio
 async def test_sync_user_commands_sets_chat_scope_and_admin_cmd(

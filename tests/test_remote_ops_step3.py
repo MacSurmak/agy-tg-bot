@@ -50,7 +50,7 @@ async def test_sudo_gate_ttl_caching_revocation_and_denial() -> None:
     now = [100.0]
     approver = _FakeApprover(
         [
-            SudoApprovalDecision.ALLOW_TTL,
+            SudoApprovalDecision.ALLOW_HOST,
             SudoApprovalDecision.DENY,
             SudoApprovalDecision.EXPIRED,
         ]

@@ -240,9 +240,9 @@ class TopicRepository:
         self,
         topic_db_id: int,
         *,
-        conversation_id: str,
+        conversation_id: str | None,
     ) -> None:
-        """Binds an `agy` conversation UUID to the topic."""
+        """Binds or clears the `agy` conversation UUID on the topic."""
         stmt = (
             update(WorkspaceTopic)
             .where(WorkspaceTopic.id == topic_db_id)
