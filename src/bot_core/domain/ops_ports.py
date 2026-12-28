@@ -119,6 +119,7 @@ class SudoApprovalRequest:
     host_alias: str
     command: str
     ttl_sec: int
+    allow_persistent: bool = True
 
 
 @dataclass(frozen=True, slots=True)

@@ -64,8 +64,6 @@ def decode_sudo_action(code: str) -> SudoApprovalDecision | None:
             return SudoApprovalDecision.ALLOW_HOST
         case "topic":
             return SudoApprovalDecision.ALLOW_TOPIC_ALL
-        case "glob":
-            return SudoApprovalDecision.ALLOW_GLOBAL
         case "deny":
             return SudoApprovalDecision.DENY
         case _:
@@ -78,7 +76,6 @@ def _decision_label(decision: SudoApprovalDecision, lexicon: OpsLexicon) -> str:
         SudoApprovalDecision.ALLOW_ONCE: lexicon.sudo_decision_once,
         SudoApprovalDecision.ALLOW_HOST: lexicon.sudo_decision_host,
         SudoApprovalDecision.ALLOW_TOPIC_ALL: lexicon.sudo_decision_topic,
-        SudoApprovalDecision.ALLOW_GLOBAL: lexicon.sudo_decision_global,
         SudoApprovalDecision.DENY: lexicon.sudo_decision_deny,
         SudoApprovalDecision.EXPIRED: lexicon.sudo_decision_expired,
     }
@@ -139,6 +136,7 @@ class TelegramSudoApprover:
             request_token=token,
             host_alias=request.host_alias,
             lexicon=self._lexicon,
+            allow_persistent=request.allow_persistent,
         )
         msg_id = await self._transport.send_prompt(
             self._owner_chat_id,
@@ -171,7 +169,6 @@ class TelegramSudoApprover:
             in (
                 SudoApprovalDecision.ALLOW_HOST,
                 SudoApprovalDecision.ALLOW_TOPIC_ALL,
-                SudoApprovalDecision.ALLOW_GLOBAL,
             )
             else None
         )

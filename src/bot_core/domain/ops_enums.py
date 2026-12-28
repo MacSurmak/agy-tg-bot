@@ -32,6 +32,7 @@ __all__: Final[tuple[str, ...]] = (
 class SudoPolicy(StrEnum):
     """Host-level default authorization policy for `exec(..., sudo=True)`."""
 
+    AUTO_ALLOW = "auto_allow"
     ASK_WITH_TTL = "ask_with_ttl"
     ASK_ALWAYS = "ask_always"
 
@@ -42,7 +43,6 @@ class SudoApprovalDecision(StrEnum):
     ALLOW_ONCE = "allow_once"
     ALLOW_HOST = "allow_host"
     ALLOW_TOPIC_ALL = "allow_topic_all"
-    ALLOW_GLOBAL = "allow_global"
     DENY = "deny"
     EXPIRED = "expired"
 

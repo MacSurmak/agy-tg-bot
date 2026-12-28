@@ -1,16 +1,15 @@
-"""Multi-host, topic-wide, and global sudo authorization gate with bidi protection.
+"""Multi-host topic carte-blanche and per-host sudo authorization gate with bidi protection.
 
 Responsibility:
-    Enforces owner authorization for `sudo=True` operations across multi-host
-    homelab workflows without button spam while keeping an instant kill switch:
-    - `ALLOW_ONCE`: authorizes only the current command.
-    - `ALLOW_HOST`: authorizes `(topic_id, host_alias)` for `host_ttl_sec` (default 1h).
-    - `ALLOW_TOPIC_ALL`: authorizes ALL hosts within `topic_id` until revoked
-      (ideal when a single topic deploys across 3-5 hosts over a long session).
-    - `ALLOW_GLOBAL`: enables owner-wide auto-allow across all topics/hosts
-      until revoked via `/sudo off`.
-    - `SudoPolicy.ASK_ALWAYS`: hard per-host safety override that ALWAYS prompts
-      the owner even when topic-wide or global auto-allow is active.
+    Enforces owner authorization for `sudo=True` operations with minimal UI
+    friction and an instant kill switch in the topic menu:
+    - `SudoPolicy.AUTO_ALLOW` (per-host DB setting): executes immediately with
+      zero prompts.
+    - `SudoPolicy.ASK_WITH_TTL` (default): checks topic carte-blanche
+      (`ALLOW_TOPIC_ALL`) or per-host topic grant (`ALLOW_HOST`); prompts the
+      owner otherwise.
+    - `SudoPolicy.ASK_ALWAYS` (hard per-host safety lock): ALWAYS prompts for
+      a one-time confirmation even when topic carte-blanche is enabled.
     - Sanitizes invisible Unicode/bidi control characters before display.
 
 Invariants:
@@ -49,11 +48,15 @@ class SudoDeniedError(PermissionError):
 
 @dataclass(frozen=True, slots=True)
 class SudoGrantSnapshot:
-    """Immutable view of active sudo grants for a topic and globally."""
+    """Immutable view of active sudo grants for a topic."""
 
-    global_allow: bool
-    topic_all_hosts: bool
+    topic_carte_blanche: bool
     active_host_aliases: tuple[str, ...]
+
+    @property
+    def has_any_grant(self) -> bool:
+        """Returns True if carte-blanche or any per-host grant is active in the topic."""
+        return self.topic_carte_blanche or bool(self.active_host_aliases)
 
 
 def sanitize_display_command(command: str) -> str:
@@ -72,19 +75,19 @@ def sanitize_display_command(command: str) -> str:
 
 
 class SudoGate:
-    """Enforces host sudo policy with per-host TTL, topic-wide all-hosts, and global grants."""
+    """Enforces host sudo policy with topic carte-blanche and per-host grants."""
 
     def __init__(
         self,
         *,
         approver: SudoApproverPort,
-        ttl_sec: float = 3600.0,
+        ttl_sec: float | None = None,
         approval_wait_sec: int = 60,
         clock: Callable[[], float] | None = None,
     ) -> None:
-        """Initializes the gate with an approval UI adapter and per-host TTL."""
-        if ttl_sec <= 0.0:
-            msg = "ttl_sec must be positive"
+        """Initializes the gate with an approval UI adapter and optional per-host TTL."""
+        if ttl_sec is not None and ttl_sec <= 0.0:
+            msg = "ttl_sec must be positive when provided"
             raise ValueError(msg)
         if approval_wait_sec <= 0:
             msg = "approval_wait_sec must be positive"
@@ -93,37 +96,35 @@ class SudoGate:
         self._ttl_sec = ttl_sec
         self._approval_wait_sec = approval_wait_sec
         self._clock: Callable[[], float] = time.monotonic if clock is None else clock
-        self._host_grants: dict[tuple[int, str], float] = {}
-        self._topic_all_grants: set[int] = set()
-        self._global_allow: bool = False
+        self._host_grants: dict[tuple[int, str], float | None] = {}
+        self._topic_carte_blanche: set[int] = set()
 
     def _prune_expired(self) -> None:
-        """Removes expired per-host TTL grants."""
+        """Removes expired per-host TTL grants if an explicit TTL is configured."""
         now = self._clock()
-        expired = [k for k, exp in self._host_grants.items() if now >= exp]
+        expired = [k for k, exp in self._host_grants.items() if exp is not None and now >= exp]
         for key in expired:
             self._host_grants.pop(key, None)
 
     def has_active_grant(self, *, topic_id: int, host_alias: str) -> bool:
-        """Returns True if global, topic-wide, or unexpired per-host grant covers `(topic_id, host_alias)`."""
-        if self._global_allow or topic_id in self._topic_all_grants:
+        """Returns True if topic carte-blanche or an active per-host grant covers the target."""
+        if topic_id in self._topic_carte_blanche:
             return True
         key = (topic_id, host_alias)
-        expires_at = self._host_grants.get(key)
-        if expires_at is None:
+        if key not in self._host_grants:
             return False
-        if self._clock() >= expires_at:
+        expires_at = self._host_grants[key]
+        if expires_at is not None and self._clock() >= expires_at:
             self._host_grants.pop(key, None)
             return False
         return True
 
-    def grant_topic_all(self, *, topic_id: int) -> None:
-        """Grants sudo across ALL hosts (`ASK_WITH_TTL`) in `topic_id` until revoked."""
-        self._topic_all_grants.add(topic_id)
-
-    def set_global_allow(self, *, enabled: bool) -> None:
-        """Toggles owner-wide auto-allow across all topics and `ASK_WITH_TTL` hosts."""
-        self._global_allow = enabled
+    def set_topic_carte_blanche(self, *, topic_id: int, enabled: bool) -> None:
+        """Enables or disables topic-wide carte-blanche across all non-ASK_ALWAYS hosts."""
+        if enabled:
+            self._topic_carte_blanche.add(topic_id)
+        else:
+            self.revoke(topic_id=topic_id)
 
     def describe_grants(self, *, topic_id: int) -> SudoGrantSnapshot:
         """Returns an immutable snapshot of active sudo grants for `topic_id`."""
@@ -132,34 +133,24 @@ class SudoGate:
             sorted(alias for tid, alias in self._host_grants if tid == topic_id),
         )
         return SudoGrantSnapshot(
-            global_allow=self._global_allow,
-            topic_all_hosts=topic_id in self._topic_all_grants,
+            topic_carte_blanche=topic_id in self._topic_carte_blanche,
             active_host_aliases=hosts,
         )
 
-    def revoke(
-        self,
-        *,
-        topic_id: int,
-        host_alias: str | None = None,
-        include_global: bool = False,
-    ) -> int:
-        """Revokes sudo grants for a single host, an entire topic, or globally."""
+    def revoke(self, *, topic_id: int, host_alias: str | None = None) -> int:
+        """Revokes sudo grants for a single host or the entire topic."""
         removed = 0
         if host_alias is not None:
             if self._host_grants.pop((topic_id, host_alias), None) is not None:
                 removed += 1
             return removed
 
-        if topic_id in self._topic_all_grants:
-            self._topic_all_grants.discard(topic_id)
+        if topic_id in self._topic_carte_blanche:
+            self._topic_carte_blanche.discard(topic_id)
             removed += 1
         keys = [key for key in self._host_grants if key[0] == topic_id]
         for key in keys:
             self._host_grants.pop(key, None)
-            removed += 1
-        if include_global and self._global_allow:
-            self._global_allow = False
             removed += 1
         return removed
 
@@ -172,6 +163,8 @@ class SudoGate:
         policy: SudoPolicy,
     ) -> None:
         """Ensures owner authorization for a `sudo=True` operation or raises SudoDeniedError."""
+        if policy is SudoPolicy.AUTO_ALLOW:
+            return
         if policy is SudoPolicy.ASK_WITH_TTL and self.has_active_grant(
             topic_id=topic_id,
             host_alias=host_alias,
@@ -184,18 +177,17 @@ class SudoGate:
             host_alias=host_alias,
             command=sanitize_display_command(command),
             ttl_sec=self._approval_wait_sec,
+            allow_persistent=policy is not SudoPolicy.ASK_ALWAYS,
         )
         decision = await self._approver.request_approval(request)
         if decision is SudoApprovalDecision.ALLOW_ONCE:
             return
         if decision is SudoApprovalDecision.ALLOW_HOST:
-            self._host_grants[(topic_id, host_alias)] = self._clock() + self._ttl_sec
+            expires_at = None if self._ttl_sec is None else self._clock() + self._ttl_sec
+            self._host_grants[(topic_id, host_alias)] = expires_at
             return
         if decision is SudoApprovalDecision.ALLOW_TOPIC_ALL:
-            self._topic_all_grants.add(topic_id)
-            return
-        if decision is SudoApprovalDecision.ALLOW_GLOBAL:
-            self._global_allow = True
+            self._topic_carte_blanche.add(topic_id)
             return
 
         reason = "expired" if decision is SudoApprovalDecision.EXPIRED else "denied by owner"

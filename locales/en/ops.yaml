@@ -1,51 +1,60 @@
+btn_cp_hosts: "🖥 Hosts"
+btn_cp_automations: "⏱ Automations"
+btn_cp_refresh: "🔄 Refresh"
+btn_back_cp: "⬅️ Control Panel"
+btn_back_hosts: "⬅️ Hosts"
+
+btn_topic_new_session: "✨ New session"
+btn_topic_sudo_off: "🔐 Sudo: Ask"
+btn_topic_sudo_on: "🔓 Sudo: Carte-blanche"
+btn_topic_stop_turn: "🛑 Stop"
+
 btn_sudo_once: "✅ Once"
-btn_sudo_host: "✅ {host} · 1h"
-btn_sudo_topic: "✅ All hosts in topic"
-btn_sudo_global: "🌐 Everywhere (until off)"
+btn_sudo_host: "✅ On {host}"
+btn_sudo_topic: "🔓 All hosts (carte-blanche)"
 btn_sudo_deny: "❌ Deny"
 btn_sudo_revoke: "🔒 Revoke sudo"
-btn_panel_topic_on: "🔓 Allow all hosts in topic"
-btn_panel_topic_off: "✅ Topic: all hosts"
-btn_panel_global_on: "🌐 Global: OFF (turn on)"
-btn_panel_global_off: "🌐 Global: ON (turn off)"
-btn_panel_revoke_all: "🔒 Revoke all sudo grants"
+btn_host_sudo_cycle: "Sudo: {policy}"
+
+policy_auto: "✅ auto"
+policy_ask: "🛡 ask"
+policy_always: "🔒 always"
+
+cp_title: |
+  🎛 <b>Control Panel</b>
+  • Active hosts: <b>{hosts_count}</b>
+  • Active automations: <b>{autos_count}</b>
+topic_card: |
+  📌 <b>Topic #{topic_id} Menu</b>
+  • Sudo: {sudo_state}
+topic_sudo_carte_blanche: "🔓 Carte-blanche (all hosts)"
+topic_sudo_hosts: "🔓 Allowed: {hosts}"
+topic_sudo_prompt: "🔐 Ask on demand"
+
+hosts_title: "🖥 <b>Managed Hosts</b> (tap a host to configure sudo):"
+hosts_empty: "🖥 No managed hosts configured yet."
+host_card: |
+  🖥 <b>Host <code>{alias}</code></b>
+  • Target: <code>{target}</code>
+  • Sudo policy: {policy}
+  • Passport: <code>{passport}</code>
+automations_title: "⏱ <b>Active Automations</b> (tap to pause):"
+automations_empty: "⏱ No active sensors or timers."
 
 sudo_prompt: |
   🔐 <b>Sudo request on <code>{host}</code></b>
   <pre>{command}</pre>
   <i>Timeout: {ttl_sec}s</i>
 sudo_decision_once: "✅ Allowed (once)"
-sudo_decision_host: "✅ Allowed on host (1h)"
-sudo_decision_topic: "✅ Allowed on all hosts in topic"
-sudo_decision_global: "🌐 Allowed globally (until revoked)"
+sudo_decision_host: "✅ Allowed on host"
+sudo_decision_topic: "🔓 Topic carte-blanche enabled"
 sudo_decision_deny: "❌ Denied by owner"
 sudo_decision_expired: "⏱ Approval timed out"
-sudo_status: |
-  🔐 <b>Sudo status (topic #{topic_id})</b>
-  • Global: {global_state}
-  • Whole topic: {topic_state}
-  • Per-host TTL: {hosts}
-
-  <i>Hosts with ask_always policy always require confirmation.</i>
-sudo_state_global_on: "🟢 ON (all topics and hosts)"
-sudo_state_topic_on: "🟢 ON (all hosts in this topic)"
-sudo_state_off: "⚪️ OFF"
-sudo_hosts_none: "none"
-sudo_notice_topic_on: "✅ Sudo allowed for <b>all hosts in this topic</b> until revoked."
-sudo_notice_off: "🔒 All active sudo grants (topic + global) revoked."
-sudo_notice_global_on: "🌐 Global sudo mode <b>ENABLED</b> (until /sudo off)."
-sudo_notice_global_off: "🔒 Global sudo mode <b>DISABLED</b>."
 
 cb_owner_only: "⛔️ Owner only"
 cb_accepted: "Accepted"
 cb_expired: "Request already expired"
 cb_updated: "Updated"
-
-hosts_empty: "🖥 No managed hosts configured yet."
-hosts_header: "🖥 <b>Hosts:</b>"
-automations_empty: "⏱ No active sensors or timers."
-automations_header: "⏱ <b>Active automations:</b>"
-session_reset: "✨ Topic session reset. The next message will start a fresh context."
-turn_cancel_sent: "🛑 Cancel signal sent for the active turn."
-btw_usage: "Usage: <code>/btw your question</code>"
-btw_no_session: "No active session in this topic for /btw yet."
+cb_session_reset: "✨ Session reset"
+cb_turn_stopped: "🛑 Turn stopped"
+cb_auto_paused: "⏹ Automation paused"

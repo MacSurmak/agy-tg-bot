@@ -110,50 +110,56 @@ class ErrorsLexicon(_LexiconSection):
 
 
 class OpsLexicon(_LexiconSection):
-    """Antigravity Ops multi-host sudo, host inventory, automations, and session texts."""
+    """Button-first Antigravity Ops UI texts (Control Panel, topic menu, hosts, sudo)."""
+
+    btn_cp_hosts: str = Field(min_length=1)
+    btn_cp_automations: str = Field(min_length=1)
+    btn_cp_refresh: str = Field(min_length=1)
+    btn_back_cp: str = Field(min_length=1)
+    btn_back_hosts: str = Field(min_length=1)
+
+    btn_topic_new_session: str = Field(min_length=1)
+    btn_topic_sudo_off: str = Field(min_length=1)
+    btn_topic_sudo_on: str = Field(min_length=1)
+    btn_topic_stop_turn: str = Field(min_length=1)
 
     btn_sudo_once: str = Field(min_length=1)
     btn_sudo_host: str = Field(min_length=1)
     btn_sudo_topic: str = Field(min_length=1)
-    btn_sudo_global: str = Field(min_length=1)
     btn_sudo_deny: str = Field(min_length=1)
     btn_sudo_revoke: str = Field(min_length=1)
-    btn_panel_topic_on: str = Field(min_length=1)
-    btn_panel_topic_off: str = Field(min_length=1)
-    btn_panel_global_on: str = Field(min_length=1)
-    btn_panel_global_off: str = Field(min_length=1)
-    btn_panel_revoke_all: str = Field(min_length=1)
+    btn_host_sudo_cycle: str = Field(min_length=1)
+
+    policy_auto: str = Field(min_length=1)
+    policy_ask: str = Field(min_length=1)
+    policy_always: str = Field(min_length=1)
+
+    cp_title: str = Field(min_length=1)
+    topic_card: str = Field(min_length=1)
+    topic_sudo_carte_blanche: str = Field(min_length=1)
+    topic_sudo_hosts: str = Field(min_length=1)
+    topic_sudo_prompt: str = Field(min_length=1)
+
+    hosts_title: str = Field(min_length=1)
+    hosts_empty: str = Field(min_length=1)
+    host_card: str = Field(min_length=1)
+    automations_title: str = Field(min_length=1)
+    automations_empty: str = Field(min_length=1)
 
     sudo_prompt: str = Field(min_length=1)
     sudo_decision_once: str = Field(min_length=1)
     sudo_decision_host: str = Field(min_length=1)
     sudo_decision_topic: str = Field(min_length=1)
-    sudo_decision_global: str = Field(min_length=1)
     sudo_decision_deny: str = Field(min_length=1)
     sudo_decision_expired: str = Field(min_length=1)
-    sudo_status: str = Field(min_length=1)
-    sudo_state_global_on: str = Field(min_length=1)
-    sudo_state_topic_on: str = Field(min_length=1)
-    sudo_state_off: str = Field(min_length=1)
-    sudo_hosts_none: str = Field(min_length=1)
-    sudo_notice_topic_on: str = Field(min_length=1)
-    sudo_notice_off: str = Field(min_length=1)
-    sudo_notice_global_on: str = Field(min_length=1)
-    sudo_notice_global_off: str = Field(min_length=1)
 
     cb_owner_only: str = Field(min_length=1)
     cb_accepted: str = Field(min_length=1)
     cb_expired: str = Field(min_length=1)
     cb_updated: str = Field(min_length=1)
-
-    hosts_empty: str = Field(min_length=1)
-    hosts_header: str = Field(min_length=1)
-    automations_empty: str = Field(min_length=1)
-    automations_header: str = Field(min_length=1)
-    session_reset: str = Field(min_length=1)
-    turn_cancel_sent: str = Field(min_length=1)
-    btw_usage: str = Field(min_length=1)
-    btw_no_session: str = Field(min_length=1)
+    cb_session_reset: str = Field(min_length=1)
+    cb_turn_stopped: str = Field(min_length=1)
+    cb_auto_paused: str = Field(min_length=1)
 
 
 class LexiconSchema(_LexiconSection):

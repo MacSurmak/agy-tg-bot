@@ -1,20 +1,22 @@
-"""Telegram ops router: `/sudo`, `/hosts`, `/automations`, `/new`, `/cancel`, `/btw`, and topic turns.
+"""Button-first Telegram ops router: ONLY `/start` + inline menus + topic turn routing.
 
 Responsibility:
     Plugs cleanly into `tg-bot-template`'s `build_root_router(extra_routers=...)`
-    extension point without modifying template core handlers:
-    - Enforces single-owner access (`from_user.id == owner_telegram_id`).
-    - Handles interactive sudo approval callbacks (`SudoDecisionCb`) and
-      `/sudo` management controls (`SudoControlCb`, `/sudo [on|off|global on|global off]`).
-    - Exposes `/hosts`, `/automations`, `/new`, `/cancel`, and `/btw <question>`.
-    - Routes free-text forum topic messages into `TopicCoordinator` -> `AcpClient`
+    extension point with ZERO slash commands beyond `/start`:
+    - `/start` in General / DM (`topic_id in (0, 1)`) opens the Control Panel
+      (`Hosts`, `Automations`, `Refresh`).
+    - `/start` in any Workspace Topic (`topic_id > 1`) opens the Topic Menu Card
+      (`New session`, `Hosts`, 1-tap `Sudo: Ask <-> Carte-blanche` toggle).
+    - Inline callbacks (`SudoDecisionCb`, `OpsTopicCb`, `OpsPanelCb`) control
+      sudo approvals, topic carte-blanche, host `SudoPolicy` cycling in DB,
+      automation pausing, session resets, and live turn cancellation.
+    - Free-text messages inside topics route into `TopicCoordinator` -> `AcpClient`
       -> `TurnRenderer` while persisting `agy_conversation_id` and `last_user_msg_id`.
 
 Invariants:
+    - STRICTLY ZERO slash commands except `/start`.
     - Zero `Any`/`object`, zero `# noqa`, zero `# type: ignore`.
     - All user-facing strings come strictly from `OpsLexicon` (`locales/{lang}/ops.yaml`).
-    - Every command and callback respects `tg-bot-template` HTML escaping and
-      non-deleting screen ergonomics.
 
 Dependencies:
     asyncio, dataclasses, html, pathlib, typing, aiogram, sqlalchemy.ext.asyncio,
@@ -30,8 +32,8 @@ from pathlib import Path
 from typing import Final
 
 from aiogram import F, Router
-from aiogram.filters import Command, CommandObject
-from aiogram.types import CallbackQuery, Message
+from aiogram.filters import CommandStart
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from bot_core.application.sudo_cache import SudoGate, SudoGrantSnapshot
@@ -41,6 +43,7 @@ from bot_core.application.topic_coordinator import (
     TopicMessageBatch,
 )
 from bot_core.config.ops_settings import OpsSettings
+from bot_core.domain.ops_enums import AutomationStatus, SudoPolicy
 from bot_core.domain.ops_ports import AgentRunnerPort
 from bot_core.infrastructure.db.repos.ops_repos import (
     AutomationRepository,
@@ -48,16 +51,30 @@ from bot_core.infrastructure.db.repos.ops_repos import (
     TopicRepository,
 )
 from bot_core.lexicon.schema import OpsLexicon
-from bot_core.presentation.keyboards.ops_kb import sudo_panel_kb
+from bot_core.presentation.keyboards.ops_kb import (
+    automations_panel_kb,
+    control_panel_kb,
+    host_card_kb,
+    hosts_list_kb,
+    policy_label,
+    topic_menu_kb,
+)
 from bot_core.presentation.messaging.turn_renderer import TurnRenderer
-from bot_core.presentation.ops_callbacks import SudoControlCb, SudoDecisionCb
+from bot_core.presentation.ops_callbacks import (
+    OpsPanelCb,
+    OpsTopicCb,
+    SudoDecisionCb,
+)
 from bot_core.presentation.sudo_approver import TelegramSudoApprover
 
 __all__: Final[tuple[str, ...]] = (
     "OpsRuntime",
     "build_ops_router",
-    "format_sudo_status",
+    "cycle_sudo_policy",
+    "format_topic_card",
 )
+
+_CONTROL_PANEL_THREADS: Final[frozenset[int]] = frozenset({0, 1})
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,28 +108,81 @@ def _is_owner_callback(callback: CallbackQuery, owner_id: int) -> bool:
     return callback.from_user.id == owner_id
 
 
-def format_sudo_status(
+def cycle_sudo_policy(current: SudoPolicy) -> SudoPolicy:
+    """Cycles a host's persisted `SudoPolicy`: ASK_WITH_TTL -> AUTO_ALLOW -> ASK_ALWAYS."""
+    if current is SudoPolicy.ASK_WITH_TTL:
+        return SudoPolicy.AUTO_ALLOW
+    if current is SudoPolicy.AUTO_ALLOW:
+        return SudoPolicy.ASK_ALWAYS
+    return SudoPolicy.ASK_WITH_TTL
+
+
+def format_topic_card(
     *,
     topic_id: int,
     snapshot: SudoGrantSnapshot,
     lexicon: OpsLexicon,
 ) -> str:
-    """Formats active sudo grants for `/sudo` panel display in Telegram HTML."""
-    glob_txt = lexicon.sudo_state_global_on if snapshot.global_allow else lexicon.sudo_state_off
-    topic_txt = (
-        lexicon.sudo_state_topic_on if snapshot.topic_all_hosts else lexicon.sudo_state_off
-    )
-    hosts_txt = (
-        ", ".join(f"<code>{html.escape(h)}</code>" for h in snapshot.active_host_aliases)
-        if snapshot.active_host_aliases
-        else lexicon.sudo_hosts_none
-    )
-    return lexicon.sudo_status.format(
-        topic_id=topic_id,
-        global_state=glob_txt,
-        topic_state=topic_txt,
-        hosts=hosts_txt,
+    """Formats the pinned/editable workspace topic menu header in Telegram HTML."""
+    if snapshot.topic_carte_blanche:
+        sudo_state = lexicon.topic_sudo_carte_blanche
+    elif snapshot.active_host_aliases:
+        hosts_csv = ", ".join(f"<code>{html.escape(h)}</code>" for h in snapshot.active_host_aliases)
+        sudo_state = lexicon.topic_sudo_hosts.format(hosts=hosts_csv)
+    else:
+        sudo_state = lexicon.topic_sudo_prompt
+    return lexicon.topic_card.format(topic_id=topic_id, sudo_state=sudo_state).strip()
+
+
+async def _render_control_panel(runtime: OpsRuntime) -> tuple[str, InlineKeyboardMarkup]:
+    """Builds the Control Panel summary text and inline keyboard."""
+    async with runtime.session_factory() as session:
+        hosts = await HostRepository(session).list_active()
+        autos = await AutomationRepository(session).list_active()
+    text = runtime.lexicon.cp_title.format(
+        hosts_count=len(hosts),
+        autos_count=len(autos),
     ).strip()
+    return text, control_panel_kb(lexicon=runtime.lexicon)
+
+
+async def _render_hosts_list(runtime: OpsRuntime) -> tuple[str, InlineKeyboardMarkup]:
+    """Builds the managed hosts list screen."""
+    async with runtime.session_factory() as session:
+        hosts = await HostRepository(session).list_active()
+    pairs = tuple((h.alias, SudoPolicy(h.sudo_policy)) for h in hosts)
+    text = runtime.lexicon.hosts_title if hosts else runtime.lexicon.hosts_empty
+    return text, hosts_list_kb(hosts=pairs, lexicon=runtime.lexicon)
+
+
+async def _render_host_card(
+    runtime: OpsRuntime,
+    *,
+    alias: str,
+) -> tuple[str, InlineKeyboardMarkup]:
+    """Builds a single-host card with its current persisted `SudoPolicy`."""
+    async with runtime.session_factory() as session:
+        host = await HostRepository(session).get_by_alias(alias)
+    if host is None:
+        return await _render_hosts_list(runtime)
+    policy = SudoPolicy(host.sudo_policy)
+    target = f"{host.username}@{host.hostname}:{host.port}"
+    text = runtime.lexicon.host_card.format(
+        alias=html.escape(host.alias),
+        target=html.escape(target),
+        policy=policy_label(policy, runtime.lexicon),
+        passport=html.escape(host.passport_path),
+    ).strip()
+    return text, host_card_kb(host_alias=host.alias, policy=policy, lexicon=runtime.lexicon)
+
+
+async def _render_automations_panel(runtime: OpsRuntime) -> tuple[str, InlineKeyboardMarkup]:
+    """Builds the active sensors & timers list screen."""
+    async with runtime.session_factory() as session:
+        autos = await AutomationRepository(session).list_active()
+    items = tuple((a.id, a.name) for a in autos)
+    text = runtime.lexicon.automations_title if autos else runtime.lexicon.automations_empty
+    return text, automations_panel_kb(items=items, lexicon=runtime.lexicon)
 
 
 async def _ensure_topic_row(
@@ -179,53 +249,23 @@ async def _execute_topic_turn(
             await session.commit()
 
 
-def _apply_sudo_text_arg(
-    gate: SudoGate,
-    *,
-    topic_id: int,
-    raw_arg: str,
-    lexicon: OpsLexicon,
-) -> str | None:
-    """Applies `/sudo <arg>` shortcuts; returns confirmation text or None for panel view."""
-    arg = raw_arg.strip().lower()
-    if not arg:
-        return None
-    if arg == "on":
-        gate.grant_topic_all(topic_id=topic_id)
-        return lexicon.sudo_notice_topic_on
-    if arg == "off":
-        gate.revoke(topic_id=topic_id, include_global=True)
-        return lexicon.sudo_notice_off
-    if arg == "global on":
-        gate.set_global_allow(enabled=True)
-        return lexicon.sudo_notice_global_on
-    if arg == "global off":
-        gate.set_global_allow(enabled=False)
-        return lexicon.sudo_notice_global_off
-    return None
-
-
-def _register_sudo_handlers(router: Router, runtime: OpsRuntime) -> None:
-    """Registers `/sudo` command and `SudoDecisionCb` / `SudoControlCb` callbacks."""
+def _register_start_and_sudo(router: Router, runtime: OpsRuntime) -> None:
+    """Registers the sole `/start` entrypoint and `SudoDecisionCb` approval buttons."""
     lex = runtime.lexicon
 
-    @router.message(Command("sudo"))
-    async def cmd_sudo(message: Message, command: CommandObject) -> None:
+    @router.message(CommandStart())
+    async def cmd_start(message: Message) -> None:
         if not _is_owner_message(message, runtime.owner_telegram_id):
             return
         tid = _thread_id_of(message)
-        notice = _apply_sudo_text_arg(
-            runtime.sudo_gate,
-            topic_id=tid,
-            raw_arg=command.args or "",
-            lexicon=lex,
-        )
+        if tid in _CONTROL_PANEL_THREADS:
+            text, kb = await _render_control_panel(runtime)
+            await message.answer(text, reply_markup=kb)
+            return
         snap = runtime.sudo_gate.describe_grants(topic_id=tid)
-        body = format_sudo_status(topic_id=tid, snapshot=snap, lexicon=lex)
-        text = f"{notice}\n\n{body}" if notice else body
         await message.answer(
-            text,
-            reply_markup=sudo_panel_kb(topic_id=tid, snapshot=snap, lexicon=lex),
+            format_topic_card(topic_id=tid, snapshot=snap, lexicon=lex),
+            reply_markup=topic_menu_kb(topic_id=tid, snapshot=snap, lexicon=lex),
         )
 
     @router.callback_query(SudoDecisionCb.filter())
@@ -242,131 +282,108 @@ def _register_sudo_handlers(router: Router, runtime: OpsRuntime) -> None:
         )
         await callback.answer(lex.cb_accepted if resolved else lex.cb_expired)
 
-    @router.callback_query(SudoControlCb.filter())
-    async def cb_sudo_control(
+
+def _register_topic_callbacks(router: Router, runtime: OpsRuntime) -> None:
+    """Registers button-only workspace topic callbacks (`toggle_sudo`, `new`, `cancel`)."""
+    lex = runtime.lexicon
+
+    @router.callback_query(OpsTopicCb.filter())
+    async def cb_topic_action(
         callback: CallbackQuery,
-        callback_data: SudoControlCb,
+        callback_data: OpsTopicCb,
     ) -> None:
         if not _is_owner_callback(callback, runtime.owner_telegram_id):
             await callback.answer(lex.cb_owner_only, show_alert=True)
             return
         tid = callback_data.topic_id
         act = callback_data.act
-        if act == "topic_on":
-            runtime.sudo_gate.grant_topic_all(topic_id=tid)
-        elif act == "glob_on":
-            runtime.sudo_gate.set_global_allow(enabled=True)
-        elif act == "glob_off":
-            runtime.sudo_gate.set_global_allow(enabled=False)
-        elif act == "revoke_all":
-            runtime.sudo_gate.revoke(topic_id=tid, include_global=True)
-        elif act == "revoke":
-            runtime.sudo_gate.revoke(topic_id=tid, include_global=False)
+        toast = lex.cb_updated
 
-        snap = runtime.sudo_gate.describe_grants(topic_id=tid)
-        if isinstance(callback.message, Message):
-            await callback.message.edit_text(
-                format_sudo_status(topic_id=tid, snapshot=snap, lexicon=lex),
-                reply_markup=sudo_panel_kb(topic_id=tid, snapshot=snap, lexicon=lex),
-            )
-        await callback.answer(lex.cb_updated)
-
-
-def _register_info_commands(router: Router, runtime: OpsRuntime) -> None:
-    """Registers read-only inventory commands (`/hosts`, `/automations`)."""
-    lex = runtime.lexicon
-
-    @router.message(Command("hosts"))
-    async def cmd_hosts(message: Message) -> None:
-        if not _is_owner_message(message, runtime.owner_telegram_id):
-            return
-        async with runtime.session_factory() as session:
-            hosts = await HostRepository(session).list_active()
-        if not hosts:
-            await message.answer(lex.hosts_empty)
-            return
-        lines = [
-            f"• <code>{html.escape(h.alias)}</code> — {html.escape(h.username)}@"
-            f"{html.escape(h.hostname)}:{h.port} ({html.escape(h.sudo_policy)})"
-            for h in hosts
-        ]
-        await message.answer(f"{lex.hosts_header}\n" + "\n".join(lines))
-
-    @router.message(Command("automations"))
-    async def cmd_automations(message: Message) -> None:
-        if not _is_owner_message(message, runtime.owner_telegram_id):
-            return
-        async with runtime.session_factory() as session:
-            autos = await AutomationRepository(session).list_active()
-        if not autos:
-            await message.answer(lex.automations_empty)
-            return
-        lines = [
-            f"• <b>{html.escape(a.name)}</b> [{html.escape(a.kind)}] — "
-            f"<code>{html.escape(a.cron_expr or f'{a.interval_sec}s')}</code>"
-            for a in autos
-        ]
-        await message.answer(f"{lex.automations_header}\n" + "\n".join(lines))
-
-
-def _register_session_commands(router: Router, runtime: OpsRuntime) -> None:
-    """Registers topic lifecycle commands (`/new`, `/cancel`, `/btw`)."""
-    lex = runtime.lexicon
-
-    @router.message(Command("new"))
-    async def cmd_new(message: Message) -> None:
-        if not _is_owner_message(message, runtime.owner_telegram_id):
-            return
-        tid = _thread_id_of(message)
-        runtime.coordinator.bump_epoch(TopicKey(chat_id=message.chat.id, thread_id=tid))
-        runtime.sudo_gate.revoke(topic_id=tid, include_global=False)
-        async with runtime.session_factory() as session:
-            repo = TopicRepository(session)
-            topic = await repo.get_by_chat_topic(chat_id=message.chat.id, topic_id=tid)
-            if topic is not None:
-                await repo.update_conversation_id(topic.id, conversation_id=None)
-                await session.commit()
-        await message.answer(lex.session_reset)
-
-    @router.message(Command("cancel"))
-    async def cmd_cancel(message: Message) -> None:
-        if not _is_owner_message(message, runtime.owner_telegram_id):
-            return
-        tid = _thread_id_of(message)
-        await runtime.agent_runner.cancel_turn(topic_id=tid)
-        await message.answer(lex.turn_cancel_sent)
-
-    @router.message(Command("btw"))
-    async def cmd_btw(message: Message, command: CommandObject) -> None:
-        if not _is_owner_message(message, runtime.owner_telegram_id):
-            return
-        question = (command.args or "").strip()
-        if not question:
-            await message.answer(lex.btw_usage)
-            return
-        tid = _thread_id_of(message)
-        async with runtime.session_factory() as session:
-            topic = await TopicRepository(session).get_by_chat_topic(
-                chat_id=message.chat.id,
+        if act == "toggle_sudo":
+            snap_before = runtime.sudo_gate.describe_grants(topic_id=tid)
+            runtime.sudo_gate.set_topic_carte_blanche(
                 topic_id=tid,
+                enabled=not snap_before.has_any_grant,
             )
-        if topic is None or topic.agy_conversation_id is None:
-            await message.answer(lex.btw_no_session)
+        elif act == "new" and isinstance(callback.message, Message):
+            chat_id = callback.message.chat.id
+            runtime.coordinator.bump_epoch(TopicKey(chat_id=chat_id, thread_id=tid))
+            runtime.sudo_gate.revoke(topic_id=tid)
+            async with runtime.session_factory() as session:
+                repo = TopicRepository(session)
+                topic = await repo.get_by_chat_topic(chat_id=chat_id, topic_id=tid)
+                if topic is not None:
+                    await repo.update_conversation_id(topic.id, conversation_id=None)
+                    await session.commit()
+            toast = lex.cb_session_reset
+        elif act == "cancel":
+            await runtime.agent_runner.cancel_turn(topic_id=tid)
+            await callback.answer(lex.cb_turn_stopped)
             return
-        answer = await runtime.agent_runner.fork_side_question(
-            topic_id=tid,
-            conversation_id=topic.agy_conversation_id,
-            question=question,
-        )
-        await message.answer(f"💬 <b>/btw:</b>\n{html.escape(answer)}")
+
+        if isinstance(callback.message, Message):
+            snap = runtime.sudo_gate.describe_grants(topic_id=tid)
+            await callback.message.edit_text(
+                format_topic_card(topic_id=tid, snapshot=snap, lexicon=lex),
+                reply_markup=topic_menu_kb(topic_id=tid, snapshot=snap, lexicon=lex),
+            )
+        await callback.answer(toast)
+
+
+def _register_panel_callbacks(router: Router, runtime: OpsRuntime) -> None:
+    """Registers Control Panel navigation, host sudo policy cycling, and automation stop."""
+    lex = runtime.lexicon
+
+    @router.callback_query(OpsPanelCb.filter())
+    async def cb_panel_action(
+        callback: CallbackQuery,
+        callback_data: OpsPanelCb,
+    ) -> None:
+        if not _is_owner_callback(callback, runtime.owner_telegram_id):
+            await callback.answer(lex.cb_owner_only, show_alert=True)
+            return
+        act = callback_data.act
+        target = callback_data.target
+        toast = lex.cb_updated
+
+        if act == "host_sudo" and target:
+            async with runtime.session_factory() as session:
+                repo = HostRepository(session)
+                host = await repo.get_by_alias(target)
+                if host is not None:
+                    next_pol = cycle_sudo_policy(SudoPolicy(host.sudo_policy))
+                    await repo.set_sudo_policy(host.alias, policy=next_pol)
+                    await session.commit()
+            text, kb = await _render_host_card(runtime, alias=target)
+        elif act == "host" and target:
+            text, kb = await _render_host_card(runtime, alias=target)
+        elif act == "hosts":
+            text, kb = await _render_hosts_list(runtime)
+        elif act == "auto_stop" and target.isdigit():
+            async with runtime.session_factory() as session:
+                await AutomationRepository(session).set_status(
+                    int(target),
+                    status=AutomationStatus.PAUSED,
+                )
+                await session.commit()
+            toast = lex.cb_auto_paused
+            text, kb = await _render_automations_panel(runtime)
+        elif act == "autos":
+            text, kb = await _render_automations_panel(runtime)
+        else:
+            text, kb = await _render_control_panel(runtime)
+
+        if isinstance(callback.message, Message):
+            await callback.message.edit_text(text, reply_markup=kb)
+        await callback.answer(toast)
 
 
 def build_ops_router(runtime: OpsRuntime) -> Router:
-    """Builds the owner-only Antigravity Ops `Router` for `build_root_router(extra_routers=...)`."""
+    """Builds the owner-only button-first Antigravity Ops `Router`."""
     router = Router(name="agy_ops")
-    _register_sudo_handlers(router, runtime)
-    _register_info_commands(router, runtime)
-    _register_session_commands(router, runtime)
+    _register_start_and_sudo(router, runtime)
+    _register_topic_callbacks(router, runtime)
+    _register_panel_callbacks(router, runtime)
 
     @router.message(F.text)
     async def handle_topic_text(message: Message) -> None:
