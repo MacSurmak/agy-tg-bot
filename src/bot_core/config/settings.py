@@ -17,12 +17,8 @@ Invariants:
     - All settings models are frozen (`ConfigDict(frozen=True, extra="forbid")`).
 
 Dependencies:
-    pydantic, pyyaml, urllib.parse, zoneinfo, bot_core.domain.enums,
-    bot_core.domain.exceptions.
-
-Extension Point:
-    Add new nested frozen Pydantic models (e.g. `LlmSettings`, `WeatherSettings`)
-    to `Settings` and declare matching sections in `config.example.yaml`.
+    pydantic, pyyaml, urllib.parse, zoneinfo, bot_core.config.ops_settings,
+    bot_core.domain.enums, bot_core.domain.exceptions.
 """
 
 from __future__ import annotations
@@ -45,11 +41,12 @@ from pydantic import (
     model_validator,
 )
 
+from bot_core.config.ops_settings import OpsSettings
 from bot_core.domain.enums import AuthMode
 from bot_core.domain.exceptions import StartupValidationError
 
 _DEFAULT_CONFIG_FILENAME: Final[str] = "config.yaml"
-_LOCAL_BOT_API_URL: Final[str] = "http://telegram-bot-api:8081"
+_DEFAULT_LOCAL_BOT_API_URL: Final[str] = "http://127.0.0.1:8081"
 _MAX_PORT: Final[int] = 65535
 _VALID_LOG_LEVELS: Final[frozenset[str]] = frozenset(
     {"TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL"}
@@ -91,18 +88,19 @@ class AppSettings(_StrictModel):
 
 
 class TelegramSettings(_StrictModel):
-    """Telegram access policy, admin list, localization, and Local Bot API toggle."""
+    """Telegram access policy, owner list, localization, and Local Bot API settings."""
 
     admin_ids: tuple[int, ...] = Field(min_length=1)
     default_language: str = Field(min_length=2, max_length=10)
     supported_languages: tuple[str, ...] = Field(min_length=1)
     auth_mode: AuthMode
     use_local_api: bool
+    local_api_base_url: str = _DEFAULT_LOCAL_BOT_API_URL
 
     @property
     def local_api_url(self) -> str:
-        """Returns the internal Local Bot API base URL when `use_local_api` is enabled."""
-        return _LOCAL_BOT_API_URL if self.use_local_api else ""
+        """Returns the configured Local Bot API base URL when `use_local_api` is enabled."""
+        return self.local_api_base_url if self.use_local_api else ""
 
     @field_validator("admin_ids")
     @classmethod
@@ -207,6 +205,7 @@ class _YamlRootSettings(_StrictModel):
     webhook: WebhookSettings
     health: HealthSettings
     scheduler: SchedulerSettings
+    ops: OpsSettings
 
 
 class Settings(_StrictModel):
@@ -220,6 +219,7 @@ class Settings(_StrictModel):
     webhook: WebhookSettings
     health: HealthSettings
     scheduler: SchedulerSettings
+    ops: OpsSettings
     secrets: SecretsSettings
 
     @property
@@ -249,12 +249,7 @@ def _optional_env(env: Mapping[str, str], key: str) -> SecretStr | None:
 
 
 def resolve_db_dsn(env: Mapping[str, str]) -> str:
-    """Builds the canonical asyncpg DSN from the 5 uniform `DB_*` environment variables.
-
-    Raises:
-        StartupValidationError: If any of `DB_HOST`, `DB_PORT`, `DB_NAME`,
-            `DB_USER`, or `DB_PASSWORD` is missing, blank, or has an invalid port.
-    """
+    """Builds the canonical asyncpg DSN from the 5 uniform `DB_*` environment variables."""
     host = _require_env(env, "DB_HOST")
     port_raw = _require_env(env, "DB_PORT")
     try:
@@ -281,20 +276,7 @@ def load_settings(
     env: Mapping[str, str] | None = None,
     db_dsn_override: str | None = None,
 ) -> Settings:
-    """Loads and validates config.yaml and required environment secrets.
-
-    Args:
-        config_path: Explicit path to YAML file. When None, reads CONFIG_PATH env
-            variable if present, otherwise defaults to `./config.yaml`.
-        env: Optional environment mapping for deterministic testing; defaults to os.environ.
-        db_dsn_override: Optional explicit DSN override for offline SQLite test fixtures.
-
-    Returns:
-        Validated immutable Settings instance.
-
-    Raises:
-        StartupValidationError: If YAML is missing/malformed or required env vars fail validation.
-    """
+    """Loads and validates config.yaml and required environment secrets."""
     source_env: Mapping[str, str] = os.environ if env is None else env
     if config_path is not None:
         resolved_path = config_path
@@ -346,5 +328,6 @@ def load_settings(
         webhook=yaml_cfg.webhook,
         health=yaml_cfg.health,
         scheduler=yaml_cfg.scheduler,
+        ops=yaml_cfg.ops,
         secrets=secrets,
     )

@@ -92,3 +92,36 @@ scheduler:
   enabled: true
   # Set true when scaling to multiple webhook replicas and running `scheduler_entry.py` separately
   standalone_mode: false
+
+ops:
+  # Absolute path to the Antigravity CLI binary on CT 116
+  agy_binary: "/usr/local/bin/agy"
+  # Unprivileged OS user running `agy acp` child processes
+  agent_user: "agy-agent"
+  # Custom mainAgent profile name (`~/.gemini/config/agents/ops.md`)
+  agent_name: "ops"
+  # Default Antigravity model slug
+  default_model: "gemini-4-hydrogen-medium"
+  # Git-versioned Homelab SSOT directory attached via `--add-dir`
+  infra_ssot_dir: "/var/lib/agy-agent/infra-ssot"
+  # Root directory holding per-topic `cwd` folders (`topic_<id>/`)
+  topics_root_dir: "/var/lib/agy-agent/topics"
+  # Local loopback bind address for in-process Streamable HTTP MCP server
+  mcp_bind_host: "127.0.0.1"
+  mcp_bind_port: 8765
+  # Sync->Auto-Async promotion threshold in seconds for `exec`
+  default_exec_timeout_sec: 10
+  max_exec_timeout_sec: 60
+  # Deterministic byte cap for inline command output (full output saved to log file)
+  max_output_bytes: 65536
+  # Default TTL for `[Allow 15 min]` sudo approval grant per (topic_id, host_alias)
+  sudo_ttl_sec: 900
+  # Seconds to wait for owner click on sudo approval buttons before EXPIRING
+  sudo_approval_wait_sec: 60
+  # Idle SSH connection eviction timeout in seconds
+  ssh_idle_ttl_sec: 300
+  ssh_connect_timeout_sec: 10
+  # Burst debounce window for split messages and media groups
+  burst_debounce_sec: 1.5
+  # Consecutive sensor/timer errors before marking automation FAILED
+  automation_max_errors: 5
