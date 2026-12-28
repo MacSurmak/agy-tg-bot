@@ -3,7 +3,7 @@
 Responsibility:
     Runs schema migrations online (async SQLAlchemy engine) or offline using
     the canonical `resolve_db_dsn()` helper and `Base.metadata` from
-    `bot_core.domain.models`.
+    `bot_core.domain.models` and `bot_core.domain.ops_models`.
 
 Invariants:
     - Never uses `Base.metadata.create_all`; all schema evolution passes through Alembic.
@@ -11,11 +11,7 @@ Invariants:
 
 Dependencies:
     alembic, sqlalchemy, asyncio, os, typing, bot_core.config.settings,
-    bot_core.domain.models, bot_core.domain.base.
-
-Extension Point:
-    Import any new domain model classes here so `alembic revision --autogenerate`
-    discovers their tables automatically.
+    bot_core.domain.models, bot_core.domain.ops_models, bot_core.domain.base.
 """
 
 from __future__ import annotations
@@ -33,8 +29,18 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 from bot_core.config.settings import resolve_db_dsn
 from bot_core.domain.base import Base
 from bot_core.domain.models import Invite, User
+from bot_core.domain.ops_models import Automation, Host, SshIdentity, WorkspaceTopic
 
-__all__: Final[tuple[str, ...]] = ("Invite", "User", "config", "target_metadata")
+__all__: Final[tuple[str, ...]] = (
+    "Automation",
+    "Host",
+    "Invite",
+    "SshIdentity",
+    "User",
+    "WorkspaceTopic",
+    "config",
+    "target_metadata",
+)
 
 config: Final[Config] = context.config
 target_metadata: Final[MetaData] = Base.metadata
