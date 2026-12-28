@@ -152,8 +152,8 @@ class HostRepository:
 
         chain: list[Host] = []
         visited_ids: set[int] = set()
-        current: Host | None = target
-        while current is not None:
+        current: Host = target
+        while True:
             if current.id in visited_ids:
                 msg = f"ProxyJump cycle detected at host '{current.alias}'"
                 raise ProxyJumpCycleError(msg)

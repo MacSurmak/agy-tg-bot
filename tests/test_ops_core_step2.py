@@ -13,7 +13,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from bot_core.config.ops_settings import OpsSettings
 from bot_core.domain.base import Base
 from bot_core.domain.ops_enums import AutomationKind, AutomationStatus, SudoPolicy
-from bot_core.domain.ops_models import Automation, Host, SshIdentity, WorkspaceTopic
 from bot_core.infrastructure.db.repos.ops_repos import (
     AutomationRepository,
     HostRepository,
@@ -99,10 +98,10 @@ async def test_ops_repos_jump_chain_cycle_topics_and_automations() -> None:
         await conn.run_sync(
             Base.metadata.create_all,
             tables=[
-                SshIdentity.__table__,
-                Host.__table__,
-                WorkspaceTopic.__table__,
-                Automation.__table__,
+                Base.metadata.tables["ssh_identities"],
+                Base.metadata.tables["hosts"],
+                Base.metadata.tables["workspace_topics"],
+                Base.metadata.tables["automations"],
             ],
         )
 

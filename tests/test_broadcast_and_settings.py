@@ -175,7 +175,7 @@ def test_load_settings_fails_fast_on_missing_token_and_local_api_creds(tmp_path:
         },
     )
     assert loaded_local.telegram.use_local_api is True
-    assert loaded_local.telegram.local_api_url == "http://telegram-bot-api:8081"
+    assert loaded_local.telegram.local_api_url == "http://127.0.0.1:8081"
 
 
 def test_load_settings_accepts_optional_encryption_key_and_webhook_secret() -> None:
