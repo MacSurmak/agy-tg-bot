@@ -8,22 +8,20 @@ Responsibility:
     4. Initialize DatabaseManager (`SELECT 1`), RedisManager (`PING`), optional
        FernetVault, and managed `httpx.AsyncClient`
     5. Assemble Bot (supporting optional Local Bot API server for 2 GB files),
-       Dispatcher, outer middleware pipeline, ScreenManager, BroadcastService
-    6. Start optional HealthServer and embedded APScheduler
+       Dispatcher, outer middleware pipeline, ScreenManager, BroadcastService,
+       and `OpsApplication` (loopback MCP server, AsyncSSH pool, SudoGate,
+       button-only ops router with ONLY `/start`)
+    6. Start optional HealthServer and embedded APScheduler (15s automation tick)
     7. Run either polling or aiohttp webhook server with clean SIGTERM graceful shutdown
 
 Invariants:
     - Never calls `bot.delete_webhook(drop_pending_updates=True)` during webhook shutdown
       so rolling deployments never drop incoming Telegram updates.
-    - All resources (scheduler, health server, webhook runner, HTTP client, bot session,
-      Redis, DB) are released deterministically in `finally`.
+    - All resources (scheduler, ops MCP/SSH, health server, webhook runner,
+      HTTP client, bot session, Redis, DB) are released deterministically in `finally`.
 
 Dependencies:
     asyncio, pathlib, signal, sys, aiogram, aiohttp, httpx, loguru, bot_core.*.
-
-Extension Point:
-    Pass feature routers to `build_root_router(extra_routers=...)`, inject `http_client`
-    or `vault` in handlers via DI, and register feature cron jobs on `scheduler_manager`.
 """
 
 from __future__ import annotations
@@ -32,6 +30,7 @@ import asyncio
 import signal
 import sys
 from pathlib import Path
+from typing import Final
 
 import httpx
 from aiogram import Bot, Dispatcher
@@ -52,10 +51,9 @@ from bot_core.infrastructure.db.engine import DatabaseManager
 from bot_core.infrastructure.health.server import HealthServer
 from bot_core.infrastructure.redis.client import RedisManager
 from bot_core.infrastructure.scheduler.runner import SchedulerManager
-from bot_core.lexicon.loader import load_lexicon
+from bot_core.lexicon.loader import LexiconRegistry, load_lexicon
 from bot_core.logging_setup import configure_logging
-from bot_core.presentation.handlers import build_root_router
-from bot_core.presentation.keyboards.commands import set_bot_commands
+from bot_core.ops_bootstrap import OpsApplication
 from bot_core.presentation.messaging.screen_manager import ScreenManager
 from bot_core.presentation.middlewares import (
     AuthMiddleware,
@@ -64,6 +62,8 @@ from bot_core.presentation.middlewares import (
     ThrottlingMiddleware,
     UserContextMiddleware,
 )
+
+_AUTOMATION_TICK_SEC: Final[int] = 15
 
 
 def _install_signal_handlers(stop_event: asyncio.Event) -> None:
@@ -141,6 +141,49 @@ def _resolve_locales_dir() -> Path:
     return Path(__file__).resolve().parents[2] / "locales"
 
 
+def _build_dispatcher(
+    *,
+    settings: Settings,
+    db_manager: DatabaseManager,
+    redis_manager: RedisManager,
+    lexicon: LexiconRegistry,
+    screen_manager: ScreenManager,
+    broadcast_service: BroadcastService,
+    http_client: httpx.AsyncClient,
+    vault: FernetVault | None,
+    ops_app: OpsApplication,
+) -> Dispatcher:
+    """Assembles Dispatcher with DI bindings, outer middleware pipeline, and ops router."""
+    dp = Dispatcher(storage=redis_manager.fsm_storage)
+    dp["settings"] = settings
+    dp["redis_client"] = redis_manager.client
+    dp["lexicon"] = lexicon
+    dp["screen_manager"] = screen_manager
+    dp["broadcast_service"] = broadcast_service
+    dp["http_client"] = http_client
+    dp["vault"] = vault
+    dp["ops_app"] = ops_app
+
+    dp.update.outer_middleware(DbSessionMiddleware(db_manager.session_factory))
+    dp.update.outer_middleware(
+        UserContextMiddleware(
+            settings=settings,
+            redis_client=redis_manager.client,
+            screen_manager=screen_manager,
+        )
+    )
+    dp.update.outer_middleware(AuthMiddleware(settings))
+    dp.update.outer_middleware(
+        ThrottlingMiddleware(
+            redis_client=redis_manager.client,
+            throttling_settings=settings.throttling,
+        )
+    )
+    dp.callback_query.middleware(InstantCallbackAckMiddleware())
+    dp.include_router(ops_app.build_router())
+    return dp
+
+
 async def run_bot(settings: Settings) -> None:
     """Bootstraps all dependencies and runs the bot until shutdown."""
     configure_logging(settings.app.log_level, log_file=settings.app.log_file)
@@ -185,36 +228,27 @@ async def run_bot(settings: Settings) -> None:
         bot=bot,
         session_factory=db_manager.session_factory,
     )
-
-    dp = Dispatcher(storage=redis_manager.fsm_storage)
-    dp["settings"] = settings
-    dp["redis_client"] = redis_manager.client
-    dp["lexicon"] = lexicon
-    dp["screen_manager"] = screen_manager
-    dp["broadcast_service"] = broadcast_service
-    dp["http_client"] = http_client
-    dp["vault"] = vault
-
-    # Strict outer_middleware pipeline (executes before filters and handlers)
-    dp.update.outer_middleware(DbSessionMiddleware(db_manager.session_factory))
-    dp.update.outer_middleware(
-        UserContextMiddleware(
-            settings=settings,
-            redis_client=redis_manager.client,
-            screen_manager=screen_manager,
-        )
+    ops_app = OpsApplication(
+        bot=bot,
+        settings=settings,
+        lexicon=lexicon,
+        session_factory=db_manager.session_factory,
+        vault=vault,
     )
-    dp.update.outer_middleware(AuthMiddleware(settings))
-    dp.update.outer_middleware(
-        ThrottlingMiddleware(
-            redis_client=redis_manager.client,
-            throttling_settings=settings.throttling,
-        )
-    )
-    dp.callback_query.middleware(InstantCallbackAckMiddleware())
 
-    dp.include_router(build_root_router())
-    await set_bot_commands(bot, lexicon)
+    dp = _build_dispatcher(
+        settings=settings,
+        db_manager=db_manager,
+        redis_manager=redis_manager,
+        lexicon=lexicon,
+        screen_manager=screen_manager,
+        broadcast_service=broadcast_service,
+        http_client=http_client,
+        vault=vault,
+        ops_app=ops_app,
+    )
+    await ops_app.start()
+    await ops_app.sync_commands()
 
     health_server: HealthServer | None = None
     if settings.health.enabled:
@@ -230,6 +264,15 @@ async def run_bot(settings: Settings) -> None:
     scheduler_manager: SchedulerManager | None = None
     if settings.scheduler.enabled and not settings.scheduler.standalone_mode:
         scheduler_manager = SchedulerManager(settings.tz)
+        scheduler_manager.scheduler.add_job(
+            ops_app.tick_automations,
+            trigger="interval",
+            seconds=_AUTOMATION_TICK_SEC,
+            id="ops_automation_tick",
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+        )
         scheduler_manager.start()
 
     stop_event = asyncio.Event()
@@ -245,6 +288,7 @@ async def run_bot(settings: Settings) -> None:
     finally:
         if scheduler_manager is not None:
             scheduler_manager.shutdown()
+        await ops_app.stop()
         if health_server is not None:
             await health_server.stop()
         await http_client.aclose()

@@ -71,6 +71,7 @@ __all__: Final[tuple[str, ...]] = (
     "OpsRuntime",
     "build_ops_router",
     "cycle_sudo_policy",
+    "execute_topic_turn",
     "format_topic_card",
 )
 
@@ -216,7 +217,7 @@ async def _ensure_topic_row(
         return topic.id, topic.agy_conversation_id, topic.cwd_path
 
 
-async def _execute_topic_turn(
+async def execute_topic_turn(
     runtime: OpsRuntime,
     batch: TopicMessageBatch,
 ) -> None:
@@ -396,7 +397,7 @@ def build_ops_router(runtime: OpsRuntime) -> Router:
         key = TopicKey(chat_id=message.chat.id, thread_id=tid)
 
         async def _on_turn(batch: TopicMessageBatch) -> None:
-            await _execute_topic_turn(runtime, batch)
+            await execute_topic_turn(runtime, batch)
 
         async def _on_steer(steer_key: TopicKey, steer_text: str) -> None:
             await runtime.agent_runner.steer_turn(topic_id=steer_key.thread_id, text=steer_text)
