@@ -15,7 +15,8 @@ RestartSec=3
 TimeoutStopSec=20
 
 # Security hardening (OS trust boundary: agy-bot owns SSH keys & DB; agy-agent runs isolated)
-NoNewPrivileges=true
+# NoNewPrivileges must stay disabled so `sudo -n -u agy-agent` can transition UID
+NoNewPrivileges=false
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true

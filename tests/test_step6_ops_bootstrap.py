@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import socket
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 from unittest.mock import AsyncMock, MagicMock
@@ -21,6 +22,7 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import pytest
 from aiogram import Bot
+from aiogram.types import Chat, Document, Message, PhotoSize, Voice
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -42,6 +44,7 @@ from bot_core.domain.enums import AuthMode
 from bot_core.infrastructure.db.repos.ops_repos import TopicRepository
 from bot_core.lexicon.loader import LexiconRegistry
 from bot_core.ops_bootstrap import OpsApplication
+from bot_core.presentation.handlers.ops import extract_media_descriptor
 
 _OWNER_ID: Final[int] = 990011
 _TOPIC_ID: Final[int] = 42
@@ -241,3 +244,43 @@ async def test_ops_application_end_to_end_smoke(
     finally:
         await ops_app.stop()
         await engine.dispose()
+
+
+def test_extract_media_descriptor_sanitizes_and_classifies() -> None:
+    """Verifies media descriptor extraction and filename traversal sanitization."""
+    chat = Chat(id=-1001234567890, type="supergroup")
+    now = datetime.now(tz=UTC)
+
+    doc_msg = Message(
+        message_id=10,
+        date=now,
+        chat=chat,
+        document=Document(
+            file_id="doc_123",
+            file_unique_id="u_doc_123",
+            file_name="../../etc/passwd;rm.log",
+        ),
+    )
+    assert extract_media_descriptor(doc_msg) == ("doc_123", "passwd_rm.log")
+
+    photo_msg = Message(
+        message_id=11,
+        date=now,
+        chat=chat,
+        photo=[
+            PhotoSize(file_id="p_small", file_unique_id="u1", width=90, height=90),
+            PhotoSize(file_id="p_large", file_unique_id="u2", width=1280, height=720),
+        ],
+    )
+    assert extract_media_descriptor(photo_msg) == ("p_large", "photo.jpg")
+
+    voice_msg = Message(
+        message_id=12,
+        date=now,
+        chat=chat,
+        voice=Voice(file_id="v_1", file_unique_id="uv1", duration=3),
+    )
+    assert extract_media_descriptor(voice_msg) == ("v_1", "voice.ogg")
+
+    text_msg = Message(message_id=13, date=now, chat=chat, text="hello")
+    assert extract_media_descriptor(text_msg) is None

@@ -46,6 +46,7 @@ class OpsSettings(BaseModel):
     ssh_connect_timeout_sec: int = Field(ge=3, le=60)
     burst_debounce_sec: float = Field(ge=0.0, le=10.0)
     automation_max_errors: int = Field(ge=1, le=20)
+    forum_chat_id: int | None = None
 
     @model_validator(mode="after")
     def _validate_timeout_bounds(self) -> OpsSettings:

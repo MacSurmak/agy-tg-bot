@@ -1,0 +1,62 @@
+# Ready-to-use non-secret YAML config for /etc/agy-bot/config.yaml (mode 0644, owner root:agy-bot)
+# Replace `telegram.admin_ids` and `ops.forum_chat_id` before starting `agy-bot.service`.
+
+telegram:
+  admin_ids:
+    - 123456789  # REPLACE with owner Telegram numeric user ID
+  default_language: "ru"
+  use_local_api: true
+  local_api_url: "http://127.0.0.1:8081"
+  local_api_timeout_sec: 120
+
+access:
+  mode: "private"
+  allow_invites: false
+
+throttling:
+  enabled: true
+  rate_limit_sec: 0.2
+
+logging:
+  level: "INFO"
+  json_format: false
+  file_path: "/var/lib/agy-bot/agy-bot.log"
+  rotation: "10 MB"
+  retention: "14 days"
+
+webhook:
+  enabled: false
+  url: ""
+  path: "/webhook"
+  host: "127.0.0.1"
+  port: 8080
+
+health:
+  enabled: true
+  host: "127.0.0.1"
+  port: 8091
+
+scheduler:
+  enabled: true
+  standalone_mode: false
+
+ops:
+  agy_binary: "/usr/local/bin/agy"
+  agent_user: "agy-agent"
+  agent_name: "ops"
+  default_model: "gemini-4-hydrogen-medium"
+  infra_ssot_dir: "/var/lib/agy-agent/infra-ssot"
+  topics_root_dir: "/var/lib/agy-agent/topics"
+  mcp_bind_host: "127.0.0.1"
+  mcp_bind_port: 8765
+  default_exec_timeout_sec: 10
+  max_exec_timeout_sec: 60
+  max_output_bytes: 65536
+  sudo_ttl_sec: 900
+  sudo_approval_wait_sec: 60
+  ssh_idle_ttl_sec: 300
+  ssh_connect_timeout_sec: 10
+  burst_debounce_sec: 1.5
+  automation_max_errors: 5
+  # Set to your test forum supergroup chat ID (e.g. -1001234567890); null uses DM with admin_ids[0]
+  forum_chat_id: null

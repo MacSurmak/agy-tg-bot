@@ -72,6 +72,7 @@ __all__: Final[tuple[str, ...]] = (
     "build_ops_router",
     "cycle_sudo_policy",
     "execute_topic_turn",
+    "extract_media_descriptor",
     "format_topic_card",
 )
 
@@ -379,29 +380,50 @@ def _register_panel_callbacks(router: Router, runtime: OpsRuntime) -> None:
         await callback.answer(toast)
 
 
-def build_ops_router(runtime: OpsRuntime) -> Router:
-    """Builds the owner-only button-first Antigravity Ops `Router`."""
-    router = Router(name="agy_ops")
-    _register_start_and_sudo(router, runtime)
-    _register_topic_callbacks(router, runtime)
-    _register_panel_callbacks(router, runtime)
+def _sanitize_upload_name(raw_name: str) -> str:
+    """Returns a safe basename free of directory separators or traversal."""
+    base = Path(raw_name).name
+    cleaned = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in base)
+    return cleaned if cleaned else "attachment.bin"
+
+
+def extract_media_descriptor(message: Message) -> tuple[str, str] | None:
+    """Extracts `(file_id, safe_filename)` from a supported Telegram media message."""
+    if message.document is not None:
+        raw = message.document.file_name if message.document.file_name is not None else "file.bin"
+        return (message.document.file_id, _sanitize_upload_name(raw))
+    if message.photo:
+        return (message.photo[-1].file_id, "photo.jpg")
+    if message.voice is not None:
+        return (message.voice.file_id, "voice.ogg")
+    if message.audio is not None:
+        raw = message.audio.file_name if message.audio.file_name is not None else "audio.mp3"
+        return (message.audio.file_id, _sanitize_upload_name(raw))
+    if message.video is not None:
+        raw = message.video.file_name if message.video.file_name is not None else "video.mp4"
+        return (message.video.file_id, _sanitize_upload_name(raw))
+    return None
+
+
+def _register_topic_messages(router: Router, runtime: OpsRuntime) -> None:
+    """Registers free-text and media/file handlers routing into `TopicCoordinator`."""
+
+    async def _on_turn(batch: TopicMessageBatch) -> None:
+        await execute_topic_turn(runtime, batch)
+
+    async def _on_steer(steer_key: TopicKey, steer_text: str) -> None:
+        await runtime.agent_runner.steer_turn(topic_id=steer_key.thread_id, text=steer_text)
 
     @router.message(F.text)
     async def handle_topic_text(message: Message) -> None:
         if not _is_owner_message(message, runtime.owner_telegram_id):
             return
-        text = (message.text or "").strip()
+        raw_text = message.text if message.text is not None else ""
+        text = raw_text.strip()
         if not text or text.startswith("/"):
             return
         tid = _thread_id_of(message)
         key = TopicKey(chat_id=message.chat.id, thread_id=tid)
-
-        async def _on_turn(batch: TopicMessageBatch) -> None:
-            await execute_topic_turn(runtime, batch)
-
-        async def _on_steer(steer_key: TopicKey, steer_text: str) -> None:
-            await runtime.agent_runner.steer_turn(topic_id=steer_key.thread_id, text=steer_text)
-
         await runtime.coordinator.submit_message(
             key=key,
             text=text,
@@ -410,4 +432,37 @@ def build_ops_router(runtime: OpsRuntime) -> Router:
             on_steer=_on_steer,
         )
 
+    @router.message(F.document | F.photo | F.voice | F.audio | F.video)
+    async def handle_topic_media(message: Message) -> None:
+        if not _is_owner_message(message, runtime.owner_telegram_id):
+            return
+        descriptor = extract_media_descriptor(message)
+        if descriptor is None or message.bot is None:
+            return
+        file_id, safe_name = descriptor
+        tid = _thread_id_of(message)
+        uploads_dir = Path(runtime.settings.topics_root_dir) / f"topic_{tid}" / "uploads"
+        await asyncio.to_thread(uploads_dir.mkdir, parents=True, exist_ok=True)
+        dest = uploads_dir / f"{message.message_id}_{safe_name}"
+        await message.bot.download(file=file_id, destination=dest)
+        caption = message.caption.strip() if message.caption is not None else ""
+        prompt_text = caption if caption else f"Attached file: {dest.name}"
+        key = TopicKey(chat_id=message.chat.id, thread_id=tid)
+        await runtime.coordinator.submit_message(
+            key=key,
+            text=prompt_text,
+            attachments=(str(dest),),
+            message_id=message.message_id,
+            on_turn=_on_turn,
+            on_steer=_on_steer,
+        )
+
+
+def build_ops_router(runtime: OpsRuntime) -> Router:
+    """Builds the owner-only button-first Antigravity Ops `Router`."""
+    router = Router(name="agy_ops")
+    _register_start_and_sudo(router, runtime)
+    _register_topic_callbacks(router, runtime)
+    _register_panel_callbacks(router, runtime)
+    _register_topic_messages(router, runtime)
     return router

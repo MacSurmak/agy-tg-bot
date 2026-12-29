@@ -125,3 +125,5 @@ ops:
   burst_debounce_sec: 1.5
   # Consecutive sensor/timer errors before marking automation FAILED
   automation_max_errors: 5
+  # Forum supergroup chat ID (e.g. -1001234567890); null defaults to DM with admin_ids[0]
+  forum_chat_id: null

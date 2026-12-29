@@ -1,0 +1,3 @@
+# Narrow privilege-transition rule: agy-bot may ONLY spawn `agy acp` as `agy-agent`.
+# Install to /etc/sudoers.d/agy-bot with mode 0440 (root:root) and validate with `visudo -cf`.
+agy-bot ALL=(agy-agent) NOPASSWD: /usr/local/bin/agy acp *

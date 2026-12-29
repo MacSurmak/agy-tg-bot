@@ -289,6 +289,9 @@ class OpsApplication:
         self._ops_lex = lexicon.get(settings.telegram.default_language).ops
 
         ops = settings.ops
+        self._ops_chat_id = (
+            ops.forum_chat_id if ops.forum_chat_id is not None else self._owner_id
+        )
         resolved_log_dir = (
             log_dir
             if log_dir is not None
@@ -301,7 +304,7 @@ class OpsApplication:
             connect_timeout_sec=float(ops.ssh_connect_timeout_sec),
         )
         self.sudo_approver = TelegramSudoApprover(
-            owner_chat_id=self._owner_id,
+            owner_chat_id=self._ops_chat_id,
             transport=_build_sudo_transport(bot),
             lexicon=self._ops_lex,
         )
@@ -376,7 +379,7 @@ class OpsApplication:
 
         async def _send_file(topic_id: int, file_path: str, caption: str | None) -> str:
             await self._bot.send_document(
-                chat_id=self._owner_id,
+                chat_id=self._ops_chat_id,
                 document=FSInputFile(file_path),
                 message_thread_id=topic_id if topic_id > 0 else None,
                 caption=caption,
@@ -389,7 +392,7 @@ class OpsApplication:
             icon_emoji: str | None,
         ) -> str:
             await self._bot.edit_forum_topic(
-                chat_id=self._owner_id,
+                chat_id=self._ops_chat_id,
                 message_thread_id=topic_id,
                 name=title,
                 icon_custom_emoji_id=icon_emoji,
@@ -399,7 +402,7 @@ class OpsApplication:
         async def _manage_automation(topic_id: int, args: JsonObject) -> JsonObject:
             return await _handle_manage_automation(
                 session_factory=session_factory,
-                owner_chat_id=self._owner_id,
+                owner_chat_id=self._ops_chat_id,
                 topic_id=topic_id,
                 args=args,
             )
