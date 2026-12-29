@@ -5,23 +5,27 @@ Responsibility:
     extension point with ZERO slash commands beyond `/start`:
     - `/start` in General / DM (`topic_id in (0, 1)`) opens the full Control Panel
       Dashboard (ACP workers, hosts, automations, accounts/OAuth, settings, SSH key).
-    - `/start` in any Workspace Topic (`topic_id > 1`) opens the Topic Menu Card.
-    - Inline callbacks (`SudoDecisionCb`, `OpsTopicCb`, `OpsPanelCb`,
-      `OpsAccountCb`, `OpsHostCb`, `OpsSettingCb`) control sudo approvals,
-      topic carte-blanche, Google OAuth accounts, hosts/identities/batch import,
-      settings/2-level default model picker, and automations pause/resume/delete.
-    - Free-text messages inside topics route into `TopicCoordinator` -> `AcpClient`
-      -> `TurnRenderer` while persisting `agy_conversation_id` and `last_user_msg_id`.
+    - `/start` in any Workspace Topic (`topic_id > 1`) opens the full Topic Passport
+      Card (session ID, warm/cold worker, model, account, sudo, cwd, pickers, `/btw`).
+    - Inline callbacks (`SudoDecisionCb`, `OpsTopicCb`, `OpsTopicArgCb`, `OpsPanelCb`,
+      `OpsAccountCb`, `OpsHostCb`, `OpsSettingCb`) control sudo approvals, topic
+      carte-blanche, model/account/session switching, side questions, archive,
+      staged media, Google OAuth accounts, hosts/identities/batch import, settings,
+      and automations pause/resume/delete.
+    - Free-text and media messages inside topics route into `TopicCoordinator` ->
+      `AcpClient` -> `TurnRenderer` while persisting `agy_conversation_id`,
+      `TopicSession` telemetry, and `last_user_msg_id`.
 
 Invariants:
     - STRICTLY ZERO slash commands except `/start`.
-    - Control Panel FSM handlers register BEFORE generic `F.text` topic routing.
+    - All FSM handlers (`OpsPanelState`, `OpsTopicState`) register BEFORE generic
+      `F.text` topic routing.
     - Zero `Any`/`object`, zero `# noqa`, zero `# type: ignore`.
     - All user-facing strings come strictly from `OpsLexicon` (`locales/{lang}/ops.yaml`).
 
 Dependencies:
-    asyncio, contextlib, dataclasses, html, pathlib, typing, aiogram,
-    sqlalchemy.ext.asyncio, bot_core.*.
+    asyncio, contextlib, dataclasses, html, pathlib, time, collections.abc, typing,
+    aiogram, sqlalchemy.ext.asyncio, bot_core.*.
 """
 
 from __future__ import annotations
@@ -29,6 +33,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import html
+import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
@@ -49,6 +55,10 @@ from bot_core.application.topic_coordinator import (
 from bot_core.config.ops_settings import OpsSettings
 from bot_core.domain.ops_enums import AutomationStatus, SudoPolicy
 from bot_core.domain.ops_ports import AgentRunnerPort
+from bot_core.infrastructure.db.repos.ops_extended_repos import (
+    AccountRepository,
+    SessionRepository,
+)
 from bot_core.infrastructure.db.repos.ops_repos import (
     AutomationRepository,
     HostRepository,
@@ -63,11 +73,14 @@ from bot_core.presentation.handlers.ops_panel import (
     render_host_card_full,
     render_hosts_page,
 )
-from bot_core.presentation.keyboards.ops_kb import topic_menu_kb
+from bot_core.presentation.handlers.ops_topic import (
+    register_workspace_topic_handlers,
+    render_topic_passport_html,
+)
+from bot_core.presentation.keyboards.ops_kb import staged_media_kb
 from bot_core.presentation.messaging.turn_renderer import TurnRenderer
 from bot_core.presentation.ops_callbacks import (
     OpsPanelCb,
-    OpsTopicCb,
     SudoDecisionCb,
 )
 from bot_core.presentation.sudo_approver import TelegramSudoApprover
@@ -98,6 +111,19 @@ class OpsRuntime:
     sudo_gate: SudoGate
     sudo_approver: TelegramSudoApprover
     panel_services: ControlPanelServices = field(default_factory=ControlPanelServices)
+    evict_topic_fn: Callable[[int], Awaitable[None]] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _TopicTurnContext:
+    """Resolved workspace topic database state for executing one ACP turn."""
+
+    topic_db_id: int
+    conversation_id: str | None
+    cwd_path: str
+    model: str
+    assigned_account_id: int | None
+    account_name: str | None
 
 
 def _thread_id_of(message: Message) -> int:
@@ -131,7 +157,7 @@ def format_topic_card(
     snapshot: SudoGrantSnapshot,
     lexicon: OpsLexicon,
 ) -> str:
-    """Formats the pinned/editable workspace topic menu header in Telegram HTML."""
+    """Formats the compact workspace topic menu header in Telegram HTML."""
     if snapshot.topic_carte_blanche:
         sudo_state = lexicon.topic_sudo_carte_blanche
     elif snapshot.active_host_aliases:
@@ -159,7 +185,7 @@ async def _ensure_topic_row(
     chat_id: int,
     topic_id: int,
     last_msg_id: int | None,
-) -> tuple[int, str | None, str]:
+) -> _TopicTurnContext:
     """Loads or creates a `WorkspaceTopic` row and ensures its `cwd_path` exists."""
     async with runtime.session_factory() as session:
         repo = TopicRepository(session)
@@ -176,12 +202,50 @@ async def _ensure_topic_row(
                 last_user_msg_id=last_msg_id,
             )
             await session.commit()
-            return topic.id, topic.agy_conversation_id, topic.cwd_path
+            return _TopicTurnContext(
+                topic_db_id=topic.id,
+                conversation_id=topic.agy_conversation_id,
+                cwd_path=topic.cwd_path,
+                model=topic.model,
+                assigned_account_id=topic.assigned_account_id,
+                account_name=topic.account_name,
+            )
 
         if last_msg_id is not None:
             await repo.update_last_user_msg_id(topic.id, message_id=last_msg_id)
             await session.commit()
-        return topic.id, topic.agy_conversation_id, topic.cwd_path
+        return _TopicTurnContext(
+            topic_db_id=topic.id,
+            conversation_id=topic.agy_conversation_id,
+            cwd_path=topic.cwd_path,
+            model=topic.model,
+            assigned_account_id=topic.assigned_account_id,
+            account_name=topic.account_name,
+        )
+
+
+async def _resolve_account_execution_env(
+    runtime: OpsRuntime,
+    *,
+    assigned_account_id: int | None,
+) -> tuple[int | None, str | None, dict[str, str] | None]:
+    """Resolves `(account_id, account_slug, env_map)` for isolated profile execution."""
+    profile_mgr = runtime.panel_services.profile_manager
+    if profile_mgr is None:
+        return (assigned_account_id, None, None)
+    async with runtime.session_factory() as session:
+        acc_repo = AccountRepository(session)
+        account = (
+            await acc_repo.get_by_id(assigned_account_id)
+            if assigned_account_id is not None
+            else None
+        )
+        if account is None:
+            account = await acc_repo.get_default_account()
+    if account is None:
+        return (None, None, None)
+    env = await profile_mgr.ensure_account_env(account)
+    return (account.id, account.display_email, env)
 
 
 async def execute_topic_turn(
@@ -189,18 +253,26 @@ async def execute_topic_turn(
     batch: TopicMessageBatch,
 ) -> None:
     """Executes one coalesced user or wake turn through `AcpClient` and `TurnRenderer`."""
-    topic_db_id, conv_id, cwd_path = await _ensure_topic_row(
+    ctx = await _ensure_topic_row(
         runtime,
         chat_id=batch.topic_key.chat_id,
         topic_id=batch.topic_key.thread_id,
         last_msg_id=None if batch.is_wake_turn else batch.reply_to_message_id,
     )
+    account_id, account_slug, account_env = await _resolve_account_execution_env(
+        runtime,
+        assigned_account_id=ctx.assigned_account_id,
+    )
+    started_at = time.monotonic()
     events = runtime.agent_runner.run_turn(
         topic_id=batch.topic_key.thread_id,
-        conversation_id=conv_id,
+        conversation_id=ctx.conversation_id,
         prompt=batch.text,
-        cwd_path=cwd_path,
+        cwd_path=ctx.cwd_path,
         attachments=batch.attachments,
+        model_slug=ctx.model if ctx.model else runtime.settings.default_model,
+        account_env=account_env,
+        account_slug=account_slug if account_slug is not None else ctx.account_name,
     )
     render_res = await runtime.renderer.render_stream(
         chat_id=batch.topic_key.chat_id,
@@ -208,11 +280,32 @@ async def execute_topic_turn(
         events=events,
         reply_to_message_id=batch.reply_to_message_id,
     )
-    if render_res.session_id and render_res.session_id != conv_id:
+    elapsed_sec = max(0.0, time.monotonic() - started_at)
+    if render_res.session_id:
         async with runtime.session_factory() as session:
-            await TopicRepository(session).update_conversation_id(
-                topic_db_id,
+            if render_res.session_id != ctx.conversation_id:
+                await TopicRepository(session).update_conversation_id(
+                    ctx.topic_db_id,
+                    conversation_id=render_res.session_id,
+                )
+            sess_repo = SessionRepository(session)
+            await sess_repo.ensure_session_initialized(
                 conversation_id=render_res.session_id,
+                topic_db_id=ctx.topic_db_id,
+                account_id=account_id,
+                workspace_path=ctx.cwd_path,
+            )
+            delta_tokens = (
+                render_res.usage.cumulative_input_tokens
+                + render_res.usage.cumulative_output_tokens
+                if render_res.usage is not None
+                else 0
+            )
+            await sess_repo.record_turn_completion(
+                conversation_id=render_res.session_id,
+                account_id=account_id,
+                turn_delta_tokens=delta_tokens,
+                turn_delta_duration_sec=elapsed_sec,
             )
             await session.commit()
 
@@ -231,11 +324,22 @@ def _register_start_and_sudo(router: Router, runtime: OpsRuntime) -> None:
             text, kb = await _render_control_panel(runtime)
             await message.answer(text, reply_markup=kb)
             return
-        snap = runtime.sudo_gate.describe_grants(topic_id=tid)
-        await message.answer(
-            format_topic_card(topic_id=tid, snapshot=snap, lexicon=lex),
-            reply_markup=topic_menu_kb(topic_id=tid, snapshot=snap, lexicon=lex),
+        await _ensure_topic_row(
+            runtime,
+            chat_id=message.chat.id,
+            topic_id=tid,
+            last_msg_id=None,
         )
+        text, kb = await render_topic_passport_html(
+            chat_id=message.chat.id,
+            topic_id=tid,
+            session_factory=runtime.session_factory,
+            sudo_gate=runtime.sudo_gate,
+            lexicon=lex,
+            default_model=runtime.settings.default_model,
+            services=runtime.panel_services,
+        )
+        await message.answer(text, reply_markup=kb)
 
     @router.callback_query(SudoDecisionCb.filter())
     async def cb_sudo_decision(
@@ -252,59 +356,11 @@ def _register_start_and_sudo(router: Router, runtime: OpsRuntime) -> None:
         await callback.answer(lex.cb_accepted if resolved else lex.cb_expired)
 
 
-def _register_topic_callbacks(router: Router, runtime: OpsRuntime) -> None:
-    """Registers button-only workspace topic callbacks (`toggle_sudo`, `new`, `cancel`)."""
-    lex = runtime.lexicon
-
-    @router.callback_query(OpsTopicCb.filter())
-    async def cb_topic_action(
-        callback: CallbackQuery,
-        callback_data: OpsTopicCb,
-    ) -> None:
-        if not _is_owner_callback(callback, runtime.owner_telegram_id):
-            await callback.answer(lex.cb_owner_only, show_alert=True)
-            return
-        tid = callback_data.topic_id
-        act = callback_data.act
-        toast = lex.cb_updated
-
-        if act == "toggle_sudo":
-            snap_before = runtime.sudo_gate.describe_grants(topic_id=tid)
-            runtime.sudo_gate.set_topic_carte_blanche(
-                topic_id=tid,
-                enabled=not snap_before.has_any_grant,
-            )
-        elif act == "new" and isinstance(callback.message, Message):
-            chat_id = callback.message.chat.id
-            runtime.coordinator.bump_epoch(TopicKey(chat_id=chat_id, thread_id=tid))
-            runtime.sudo_gate.revoke(topic_id=tid)
-            async with runtime.session_factory() as session:
-                repo = TopicRepository(session)
-                topic = await repo.get_by_chat_topic(chat_id=chat_id, topic_id=tid)
-                if topic is not None:
-                    await repo.update_conversation_id(topic.id, conversation_id=None)
-                    await session.commit()
-            toast = lex.cb_session_reset
-        elif act == "cancel":
-            await runtime.agent_runner.cancel_turn(topic_id=tid)
-            await callback.answer(lex.cb_turn_stopped)
-            return
-
-        if isinstance(callback.message, Message):
-            snap = runtime.sudo_gate.describe_grants(topic_id=tid)
-            with contextlib.suppress(TelegramBadRequest):
-                await callback.message.edit_text(
-                    format_topic_card(topic_id=tid, snapshot=snap, lexicon=lex),
-                    reply_markup=topic_menu_kb(topic_id=tid, snapshot=snap, lexicon=lex),
-                )
-        await callback.answer(toast)
-
-
 async def _create_new_forum_topic(
     runtime: OpsRuntime,
     callback: CallbackQuery,
 ) -> tuple[str, bool]:
-    """Creates a new Telegram forum topic, provisions its cwd/DB row, and pins its menu card."""
+    """Creates a new Telegram forum topic, provisions its cwd/DB row, and pins its passport."""
     lex = runtime.lexicon
     if (
         not isinstance(callback.message, Message)
@@ -319,12 +375,20 @@ async def _create_new_forum_topic(
     )
     new_tid = created.message_thread_id
     await _ensure_topic_row(runtime, chat_id=chat_id, topic_id=new_tid, last_msg_id=None)
-    snap = runtime.sudo_gate.describe_grants(topic_id=new_tid)
+    text, kb = await render_topic_passport_html(
+        chat_id=chat_id,
+        topic_id=new_tid,
+        session_factory=runtime.session_factory,
+        sudo_gate=runtime.sudo_gate,
+        lexicon=lex,
+        default_model=runtime.settings.default_model,
+        services=runtime.panel_services,
+    )
     card_msg = await callback.bot.send_message(
         chat_id=chat_id,
         message_thread_id=new_tid,
-        text=format_topic_card(topic_id=new_tid, snapshot=snap, lexicon=lex),
-        reply_markup=topic_menu_kb(topic_id=new_tid, snapshot=snap, lexicon=lex),
+        text=text,
+        reply_markup=kb,
     )
     await callback.bot.pin_chat_message(
         chat_id=chat_id,
@@ -457,14 +521,15 @@ def extract_media_descriptor(message: Message) -> tuple[str, str] | None:
     return None
 
 
-def _register_topic_messages(router: Router, runtime: OpsRuntime) -> None:
+def _register_topic_messages(
+    router: Router,
+    runtime: OpsRuntime,
+    *,
+    on_turn: Callable[[TopicMessageBatch], Awaitable[None]],
+    on_steer: Callable[[TopicKey, str], Awaitable[None]],
+) -> None:
     """Registers free-text and media/file handlers routing into `TopicCoordinator`."""
-
-    async def _on_turn(batch: TopicMessageBatch) -> None:
-        await execute_topic_turn(runtime, batch)
-
-    async def _on_steer(steer_key: TopicKey, steer_text: str) -> None:
-        await runtime.agent_runner.steer_turn(topic_id=steer_key.thread_id, text=steer_text)
+    lex = runtime.lexicon
 
     @router.message(F.text)
     async def handle_topic_text(message: Message) -> None:
@@ -476,12 +541,14 @@ def _register_topic_messages(router: Router, runtime: OpsRuntime) -> None:
             return
         tid = _thread_id_of(message)
         key = TopicKey(chat_id=message.chat.id, thread_id=tid)
+        staged = runtime.coordinator.pop_staged_attachments(key)
         await runtime.coordinator.submit_message(
             key=key,
             text=text,
+            attachments=staged,
             message_id=message.message_id,
-            on_turn=_on_turn,
-            on_steer=_on_steer,
+            on_turn=on_turn,
+            on_steer=on_steer,
         )
 
     @router.message(F.document | F.photo | F.voice | F.audio | F.video)
@@ -498,23 +565,36 @@ def _register_topic_messages(router: Router, runtime: OpsRuntime) -> None:
         dest = uploads_dir / f"{message.message_id}_{safe_name}"
         await message.bot.download(file=file_id, destination=dest)
         caption = message.caption.strip() if message.caption is not None else ""
-        prompt_text = caption if caption else f"Attached file: {dest.name}"
         key = TopicKey(chat_id=message.chat.id, thread_id=tid)
+        if not caption:
+            count = runtime.coordinator.stage_attachments(key, (str(dest),))
+            await message.reply(
+                lex.topic_staged_media_card.format(count=count),
+                reply_markup=staged_media_kb(topic_id=tid, lexicon=lex),
+            )
+            return
+        staged = runtime.coordinator.pop_staged_attachments(key)
         await runtime.coordinator.submit_message(
             key=key,
-            text=prompt_text,
-            attachments=(str(dest),),
+            text=caption,
+            attachments=(*staged, str(dest)),
             message_id=message.message_id,
-            on_turn=_on_turn,
-            on_steer=_on_steer,
+            on_turn=on_turn,
+            on_steer=on_steer,
         )
 
 
 def build_ops_router(runtime: OpsRuntime) -> Router:
     """Builds the owner-only button-first Antigravity Ops `Router`."""
     router = Router(name="agy_ops")
+
+    async def _on_turn(batch: TopicMessageBatch) -> None:
+        await execute_topic_turn(runtime, batch)
+
+    async def _on_steer(steer_key: TopicKey, steer_text: str) -> None:
+        await runtime.agent_runner.steer_turn(topic_id=steer_key.thread_id, text=steer_text)
+
     _register_start_and_sudo(router, runtime)
-    _register_topic_callbacks(router, runtime)
     _register_panel_callbacks(router, runtime)
     register_control_panel_handlers(
         router=router,
@@ -525,5 +605,24 @@ def build_ops_router(runtime: OpsRuntime) -> Router:
         default_model=runtime.settings.default_model,
         services=runtime.panel_services,
     )
-    _register_topic_messages(router, runtime)
+    register_workspace_topic_handlers(
+        router=router,
+        owner_id=runtime.owner_telegram_id,
+        session_factory=runtime.session_factory,
+        coordinator=runtime.coordinator,
+        agent_runner=runtime.agent_runner,
+        sudo_gate=runtime.sudo_gate,
+        lexicon=runtime.lexicon,
+        default_model=runtime.settings.default_model,
+        services=runtime.panel_services,
+        on_turn=_on_turn,
+        on_steer=_on_steer,
+        evict_topic_fn=runtime.evict_topic_fn,
+    )
+    _register_topic_messages(
+        router,
+        runtime,
+        on_turn=_on_turn,
+        on_steer=_on_steer,
+    )
     return router
