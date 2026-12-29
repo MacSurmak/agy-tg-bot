@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from typing import Final
 
 from bot_core.domain.ops_enums import TurnStatus
-from bot_core.domain.ops_ports import AcpTurnEvent, AcpUsageSnapshot
+from bot_core.domain.ops_ports import AcpTurnEvent, AcpUsageSnapshot, AcpWorkerSnapshot
 from bot_core.infrastructure.mcp.http_server import (
     JsonObject,
     JsonValue,
@@ -80,11 +80,19 @@ class AcpClientConfig:
 class _ActiveSession:
     """Tracks one active ACP subprocess and session ID for a running topic turn."""
 
-    __slots__ = ("next_id", "process", "session_id", "write_lock")
+    __slots__ = ("account_slug", "model_slug", "next_id", "process", "session_id", "write_lock")
 
-    def __init__(self, *, process: asyncio.subprocess.Process) -> None:
+    def __init__(
+        self,
+        *,
+        process: asyncio.subprocess.Process,
+        model_slug: str | None = None,
+        account_slug: str | None = None,
+    ) -> None:
         self.process = process
         self.session_id: str | None = None
+        self.model_slug = model_slug
+        self.account_slug = account_slug
         self.next_id: int = 1
         self.write_lock = asyncio.Lock()
 
@@ -211,36 +219,60 @@ class AcpClient:
         self._unbind_mcp = unbind_mcp
         self._active: dict[int, _ActiveSession] = {}
 
-    def _build_command(self) -> tuple[str, ...]:
+    def _build_command(
+        self,
+        *,
+        model_slug: str | None = None,
+        additional_dirs: tuple[str, ...] = (),
+    ) -> tuple[str, ...]:
         """Assembles the exact argv for `agy acp --process-per-session`."""
-        return (
+        parts: list[str] = [
             *self._config.command_prefix,
             "--process-per-session",
             "--agent",
             self._config.agent_name,
             "--add-dir",
             self._config.infra_ssot_dir,
-        )
+        ]
+        for extra_dir in additional_dirs:
+            parts.extend(["--add-dir", extra_dir])
+        if model_slug is not None and model_slug.strip():
+            parts.extend(["--model", model_slug.strip()])
+        return tuple(parts)
 
-    def _build_env(self) -> dict[str, str]:
+    def _build_env(self, *, account_env: dict[str, str] | None = None) -> dict[str, str]:
         """Creates an explicit environment dictionary for the ACP child process."""
         env = dict(os.environ)
+        if account_env is not None:
+            env.update(account_env)
         for key, value in self._config.extra_env:
             env[key] = value
         return env
 
-    async def _spawn_session(self, *, cwd_path: str) -> _ActiveSession:
+    async def _spawn_session(
+        self,
+        *,
+        cwd_path: str,
+        model_slug: str | None = None,
+        account_env: dict[str, str] | None = None,
+        account_slug: str | None = None,
+        additional_dirs: tuple[str, ...] = (),
+    ) -> _ActiveSession:
         """Spawns a fresh ACP subprocess and runs the `initialize` handshake."""
-        cmd = self._build_command()
+        cmd = self._build_command(model_slug=model_slug, additional_dirs=additional_dirs)
         proc = await asyncio.create_subprocess_exec(
             *cmd,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             cwd=cwd_path,
-            env=self._build_env(),
+            env=self._build_env(account_env=account_env),
         )
-        active = _ActiveSession(process=proc)
+        active = _ActiveSession(
+            process=proc,
+            model_slug=model_slug,
+            account_slug=account_slug,
+        )
         init_id = active.alloc_id()
         await active.send_json(
             {
@@ -372,12 +404,22 @@ class AcpClient:
         prompt: str,
         cwd_path: str,
         attachments: tuple[str, ...],
+        model_slug: str | None = None,
+        account_env: dict[str, str] | None = None,
+        account_slug: str | None = None,
+        additional_dirs: tuple[str, ...] = (),
     ) -> AsyncIterator[AcpTurnEvent]:
         """Executes a single ACP turn attempt and yields normalized streaming events."""
         binding = self._bind_mcp(topic_id)
         active: _ActiveSession | None = None
         try:
-            active = await self._spawn_session(cwd_path=cwd_path)
+            active = await self._spawn_session(
+                cwd_path=cwd_path,
+                model_slug=model_slug,
+                account_env=account_env,
+                account_slug=account_slug,
+                additional_dirs=additional_dirs,
+            )
             self._active[topic_id] = active
             session_id = await self._open_or_resume(
                 active,
@@ -451,6 +493,10 @@ class AcpClient:
         prompt: str,
         cwd_path: str,
         attachments: tuple[str, ...] = (),
+        model_slug: str | None = None,
+        account_env: dict[str, str] | None = None,
+        account_slug: str | None = None,
+        additional_dirs: tuple[str, ...] = (),
     ) -> AsyncIterator[AcpTurnEvent]:
         """Streams ACP turn events with exponential backoff on transient EOF errors."""
         for attempt in range(1, _MAX_RETRY_ATTEMPTS + 1):
@@ -462,6 +508,10 @@ class AcpClient:
                     prompt=prompt,
                     cwd_path=cwd_path,
                     attachments=attachments,
+                    model_slug=model_slug,
+                    account_env=account_env,
+                    account_slug=account_slug,
+                    additional_dirs=additional_dirs,
                 ):
                     if event.kind not in ("session_started",):
                         emitted_output = True
@@ -577,6 +627,25 @@ class AcpClient:
             self._unbind_mcp(binding.token)
             if active is not None:
                 await self._terminate_session(active)
+
+    async def evict_topic(self, *, topic_id: int) -> None:
+        """Terminates any active ACP subprocess bound to `topic_id`."""
+        active = self._active.pop(topic_id, None)
+        if active is not None:
+            await self._terminate_session(active)
+
+    def get_pool_snapshots(self) -> tuple[AcpWorkerSnapshot, ...]:
+        """Returns read-only snapshots of all active ACP workers for the live dashboard."""
+        return tuple(
+            AcpWorkerSnapshot(
+                topic_id=tid,
+                is_active=active.process.returncode is None,
+                model_slug=active.model_slug,
+                account_slug=active.account_slug,
+                session_id=active.session_id,
+            )
+            for tid, active in sorted(self._active.items())
+        )
 
     async def close(self) -> None:
         """Terminates all active ACP subprocesses cleanly."""

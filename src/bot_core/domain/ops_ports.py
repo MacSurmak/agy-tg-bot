@@ -31,6 +31,7 @@ from bot_core.domain.ops_enums import (
 __all__: Final[tuple[str, ...]] = (
     "AcpTurnEvent",
     "AcpUsageSnapshot",
+    "AcpWorkerSnapshot",
     "AgentRunnerPort",
     "BackgroundJobInfo",
     "DynamicOpsSettings",
@@ -167,6 +168,17 @@ class AcpUsageSnapshot:
 
 
 @dataclass(frozen=True, slots=True)
+class AcpWorkerSnapshot:
+    """Read-only snapshot of an active ACP worker slot for the live dashboard."""
+
+    topic_id: int
+    is_active: bool
+    model_slug: str | None
+    account_slug: str | None
+    session_id: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class AcpTurnEvent:
     """Normalized streaming event emitted by `agy acp` during a turn."""
 
@@ -258,6 +270,10 @@ class AgentRunnerPort(Protocol):
         prompt: str,
         cwd_path: str,
         attachments: tuple[str, ...] = (),
+        model_slug: str | None = None,
+        account_env: dict[str, str] | None = None,
+        account_slug: str | None = None,
+        additional_dirs: tuple[str, ...] = (),
     ) -> AsyncIterator[AcpTurnEvent]:
         """Streams normalized ACP turn events for a user or automation prompt."""
 
