@@ -1,21 +1,65 @@
 btn_cp_new_topic: "➕ New topic"
-btn_cp_hosts: "🖥 Hosts"
+btn_cp_hosts: "🖥 Hosts & SSH"
 btn_cp_automations: "⏱ Automations"
 btn_cp_refresh: "🔄 Refresh"
+btn_cp_accounts: "👤 Accounts"
+btn_cp_probe_quotas: "📊 Quotas"
+btn_cp_settings: "⚙️ Settings"
+btn_cp_ssh_key: "🔑 SSH Key"
 btn_back_cp: "⬅️ Control Panel"
 btn_back_hosts: "⬅️ Hosts"
+btn_back_accounts: "⬅️ Accounts"
+btn_back_settings: "⬅️ Settings"
+btn_back_model_groups: "⬅️ Families"
+btn_cancel_action: "❌ Cancel"
+
+btn_acc_add_oauth: "➕ Add Google Account (OAuth)"
+btn_acc_make_default: "⭐ Set as Default"
+btn_acc_reauth: "🔐 Re-auth (OAuth)"
+btn_acc_check_quota: "📊 Check Quota"
+btn_acc_enable: "▶️ Enable"
+btn_acc_disable: "⏸ Disable"
+btn_acc_delete: "🗑 Delete Account"
+btn_oauth_open_url: "🔗 Open Google Sign-In"
+btn_oauth_cancel: "❌ Cancel OAuth"
+
+btn_host_sudo_cycle: "Sudo: {policy}"
+btn_host_sync_passport: "🔄 Sync Passport"
+btn_host_set_sudo_pass: "🔐 Set Sudo Pass"
+btn_host_delete: "🗑 Delete Host"
+btn_hosts_identities: "🔑 SSH Identities"
+btn_hosts_batch_add: "📥 Batch Import"
+btn_id_add: "➕ Add SSH Identity"
+btn_id_delete: "🗑 {slug}"
+
+btn_set_language: "🌐 UI Language"
+btn_set_default_model: "🧠 Default Model"
+btn_lang_ru: "🇷🇺 Русский"
+btn_lang_en: "🇬🇧 English"
+
+btn_auto_pause: "⏸"
+btn_auto_resume: "▶️"
+btn_auto_delete: "🗑"
 
 btn_topic_new_session: "✨ New session"
+btn_topic_sessions: "📜 Sessions"
+btn_topic_model: "🧠 Model"
+btn_topic_account: "👤 Account"
 btn_topic_sudo_off: "🔐 Sudo: Ask"
 btn_topic_sudo_on: "🔓 Sudo: Carte-blanche"
+btn_topic_side_question: "💬 Side Question"
+btn_topic_archive: "🗄 Archive"
+btn_topic_refresh: "🔄 Refresh"
+btn_topic_back_card: "⬅️ Passport"
 btn_topic_stop_turn: "🛑 Stop"
+btn_staged_send: "📤 Send staged"
+btn_staged_clear: "🗑 Clear"
 
 btn_sudo_once: "✅ Once"
 btn_sudo_host: "✅ On {host}"
 btn_sudo_topic: "🔓 All hosts (carte-blanche)"
 btn_sudo_deny: "❌ Deny"
 btn_sudo_revoke: "🔒 Revoke sudo"
-btn_host_sudo_cycle: "Sudo: {policy}"
 
 policy_auto: "✅ auto"
 policy_ask: "🛡 ask"
@@ -25,22 +69,105 @@ cp_title: |
   🎛 <b>Control Panel</b>
   • Active hosts: <b>{hosts_count}</b>
   • Active automations: <b>{autos_count}</b>
-topic_card: |
-  📌 <b>Topic #{topic_id} Menu</b>
-  • Sudo: {sudo_state}
-topic_sudo_carte_blanche: "🔓 Carte-blanche (all hosts)"
-topic_sudo_hosts: "🔓 Allowed: {hosts}"
-topic_sudo_prompt: "🔐 Ask on demand"
+cp_dashboard: |
+  🎛 <b>Antigravity Ops Control Panel</b>
+  • ACP Workers: <b>{workers_warm}</b> warm / <b>{workers_total}</b> total
+  • Hosts: <b>{hosts_count}</b> | Automations: <b>{autos_count}</b>
+  • Accounts: <b>{accounts_count}</b> ({accounts_summary})
+  • Default model: <code>{default_model}</code> | Language: <code>{ui_language}</code>
+cp_ssh_key_card: |
+  🔑 <b>Bot SSH Public Key</b>
+  <pre>{pub_key}</pre>
+  <i>Add this line to ~/.ssh/authorized_keys on target hosts.</i>
+cp_ssh_key_missing: "⚠️ Bot SSH public key was not found on disk."
 
-hosts_title: "🖥 <b>Managed Hosts</b> (tap a host to configure sudo):"
+accounts_title: "👤 <b>Google Accounts</b> (total: <b>{count}</b>)"
+accounts_empty: "👤 No accounts configured yet. Tap «Add Google Account (OAuth)»."
+account_card: |
+  👤 <b>Account <code>{email}</code></b>
+  • Role: {role} | Status: {status}
+  • Quota: {quota}
+account_role_default: "⭐ Default"
+account_role_secondary: "Secondary"
+account_status_enabled: "🟢 Enabled"
+account_status_disabled: "⏸ Disabled"
+oauth_preparing: "⏳ Starting isolated OAuth session for <code>{label}</code>..."
+oauth_instructions: |
+  🔐 <b>Google Sign-In for <code>{label}</code></b>
+  1. Tap the button below and complete sign-in.
+  2. Copy the verification code and send it as a reply in this chat.
+oauth_success: "✅ Account <code>{email}</code> authorized successfully!"
+oauth_failed: "❌ OAuth failed: <code>{error}</code>"
+oauth_unavailable: "⚠️ OAuth profile manager is not configured."
+
+hosts_title: "🖥 <b>Managed Hosts</b> (page {page}/{total_pages}, total: {total}):"
 hosts_empty: "🖥 No managed hosts configured yet."
 host_card: |
   🖥 <b>Host <code>{alias}</code></b>
   • Target: <code>{target}</code>
   • Sudo policy: {policy}
   • Passport: <code>{passport}</code>
-automations_title: "⏱ <b>Active Automations</b> (tap to pause):"
+host_card_full: |
+  🖥 <b>Host <code>{alias}</code></b>
+  • Target: <code>{target}</code>
+  • Group: <code>{group}</code> | Privilege: <code>{privilege}</code> | Arch: <code>{arch}</code>
+  • Sudo policy: {policy} | Sudo password: {sudo_pass}
+  • Passport: <code>{passport}</code>
+host_sudo_pass_prompt: |
+  🔐 Send the sudo password for host <code>{alias}</code>.
+  <i>Your message will be deleted immediately after encryption.</i>
+host_sudo_pass_saved: "✅ Sudo password for <code>{alias}</code> encrypted and saved."
+identities_title: "🔑 <b>SSH Identities</b> (total: <b>{count}</b>)"
+identities_empty: "🔑 No SSH identities configured yet."
+identity_add_prompt: |
+  🔑 Send an identity in format:
+  <code>slug username [sudo_password]</code>
+  <i>Messages containing passwords are deleted immediately.</i>
+identity_invalid_format: "⚠️ Invalid format. Expected: <code>slug username [sudo_password]</code>"
+identity_saved: "✅ SSH identity <code>{slug}</code> (<code>{username}</code>) saved."
+batch_pick_identity_title: "📥 Choose an SSH identity for batch host import:"
+batch_no_identities: "⚠️ Create at least one SSH identity first."
+batch_hosts_prompt: |
+  📥 Send host lines for identity <code>{slug}</code> (<code>{username}</code>), one per line:
+  <code>alias hostname [port] [jump_host]</code>
+batch_hosts_invalid: "⚠️ No valid host lines were parsed."
+batch_hosts_receipt_title: "📥 <b>Batch Host Import Receipt:</b>"
+
+settings_title: |
+  ⚙️ <b>Antigravity Ops Settings</b>
+  • UI language: <code>{ui_language}</code>
+  • Default model: <code>{default_model}</code>
+settings_select_lang: "🌐 Choose UI language:"
+settings_select_model: "🧠 Choose model family (current: <code>{current_model}</code>):"
+settings_select_variant: "🧠 Choose variant in <code>{family}</code>:"
+models_unavailable: "⚠️ Model catalog unavailable (no active account or CLI error)."
+
+automations_title: "⏱ <b>Automations</b> (tap to pause/resume or delete):"
 automations_empty: "⏱ No active sensors or timers."
+
+topic_card: |
+  📌 <b>Topic #{topic_id} Menu</b>
+  • Sudo: {sudo_state}
+topic_passport: |
+  📌 <b>Topic #{topic_id}</b> — <code>{title}</code>
+  • Session: <code>{session_id}</code> ({worker_state})
+  • Model: <code>{model}</code> | Account: <code>{account}</code>
+  • Sudo: {sudo_state}
+  • Workspace: <code>{cwd}</code>
+topic_sudo_carte_blanche: "🔓 Carte-blanche (all hosts)"
+topic_sudo_hosts: "🔓 Allowed: {hosts}"
+topic_sudo_prompt: "🔐 Ask on demand"
+topic_sessions_title: "📜 <b>Topic #{topic_id} Session History</b> (tap to switch):"
+topic_sessions_empty: "📜 No saved sessions in this topic yet."
+topic_accounts_title: "👤 <b>Choose Google account for topic #{topic_id}</b>:"
+topic_side_question_prompt: |
+  💬 Send a side question for topic #{topic_id}.
+  <i>The answer will not pollute your main session history.</i>
+topic_staged_media_card: |
+  📎 <b>Staged files: {count}</b>
+  {files_list}
+  <i>Send a text instruction or tap a button below.</i>
+topic_staged_default_prompt: "Analyze the attached files."
 
 sudo_prompt: |
   🔐 <b>Sudo request on <code>{host}</code></b>
@@ -57,8 +184,21 @@ cb_accepted: "Accepted"
 cb_expired: "Request already expired"
 cb_updated: "Updated"
 cb_session_reset: "✨ Session reset"
+cb_session_resumed: "📜 Session switched"
 cb_turn_stopped: "🛑 Turn stopped"
-cb_auto_paused: "⏹ Automation paused"
+cb_auto_paused: "⏸ Automation paused"
+cb_auto_resumed: "▶️ Automation resumed"
+cb_auto_deleted: "🗑 Automation deleted"
+cb_probing_quotas: "📊 Probing quotas..."
+cb_oauth_canceled: "OAuth canceled"
+cb_account_deleted: "🗑 Account deleted"
+cb_host_synced: "🔄 Host passport synced"
+cb_host_deleted: "🗑 Host deleted"
+cb_model_updated: "🧠 Model: {model}"
+cb_account_switched: "👤 Account switched"
+cb_topic_archived: "🗄 Topic archived"
+cb_staged_cleared: "🗑 Staged files cleared"
+cb_action_canceled: "Canceled"
 new_topic_default_title: "New chat"
 cb_topic_created: "➕ Topic #{topic_id} created"
 cb_topic_forum_only: "⛔️ Available only in a forum supergroup"

@@ -1,21 +1,65 @@
 btn_cp_new_topic: "➕ Новый топик"
-btn_cp_hosts: "🖥 Хосты"
+btn_cp_hosts: "🖥 Хосты и SSH"
 btn_cp_automations: "⏱ Автоматизации"
 btn_cp_refresh: "🔄 Обновить"
+btn_cp_accounts: "👤 Аккаунты"
+btn_cp_probe_quotas: "📊 Квоты"
+btn_cp_settings: "⚙️ Настройки"
+btn_cp_ssh_key: "🔑 SSH-ключ"
 btn_back_cp: "⬅️ Панель"
 btn_back_hosts: "⬅️ К хостам"
+btn_back_accounts: "⬅️ К аккаунтам"
+btn_back_settings: "⬅️ К настройкам"
+btn_back_model_groups: "⬅️ К семействам"
+btn_cancel_action: "❌ Отмена"
+
+btn_acc_add_oauth: "➕ Добавить Google-аккаунт (OAuth)"
+btn_acc_make_default: "⭐ Сделать основным"
+btn_acc_reauth: "🔐 Переавторизовать (OAuth)"
+btn_acc_check_quota: "📊 Проверить квоту"
+btn_acc_enable: "▶️ Включить"
+btn_acc_disable: "⏸ Отключить"
+btn_acc_delete: "🗑 Удалить аккаунт"
+btn_oauth_open_url: "🔗 Открыть Google Sign-In"
+btn_oauth_cancel: "❌ Отменить OAuth"
+
+btn_host_sudo_cycle: "Sudo: {policy}"
+btn_host_sync_passport: "🔄 Обновить паспорт"
+btn_host_set_sudo_pass: "🔐 Задать sudo-пароль"
+btn_host_delete: "🗑 Удалить хост"
+btn_hosts_identities: "🔑 SSH-профили"
+btn_hosts_batch_add: "📥 Массовый импорт"
+btn_id_add: "➕ Добавить SSH-профиль"
+btn_id_delete: "🗑 {slug}"
+
+btn_set_language: "🌐 Язык интерфейса"
+btn_set_default_model: "🧠 Модель по умолчанию"
+btn_lang_ru: "🇷🇺 Русский"
+btn_lang_en: "🇬🇧 English"
+
+btn_auto_pause: "⏸"
+btn_auto_resume: "▶️"
+btn_auto_delete: "🗑"
 
 btn_topic_new_session: "✨ Новая сессия"
+btn_topic_sessions: "📜 Сессии"
+btn_topic_model: "🧠 Модель"
+btn_topic_account: "👤 Аккаунт"
 btn_topic_sudo_off: "🔐 Sudo: По запросу"
 btn_topic_sudo_on: "🔓 Sudo: Карт-бланш"
+btn_topic_side_question: "💬 Вопрос в сторону"
+btn_topic_archive: "🗄 Архив"
+btn_topic_refresh: "🔄 Обновить"
+btn_topic_back_card: "⬅️ К паспорту"
 btn_topic_stop_turn: "🛑 Стоп"
+btn_staged_send: "📤 Отправить файлы"
+btn_staged_clear: "🗑 Очистить"
 
 btn_sudo_once: "✅ 1 раз"
 btn_sudo_host: "✅ На {host}"
 btn_sudo_topic: "🔓 На всех (карт-бланш)"
 btn_sudo_deny: "❌ Отклонить"
 btn_sudo_revoke: "🔒 Сбросить sudo"
-btn_host_sudo_cycle: "Sudo: {policy}"
 
 policy_auto: "✅ авто"
 policy_ask: "🛡 по запросу"
@@ -25,22 +69,105 @@ cp_title: |
   🎛 <b>Панель управления</b>
   • Активных хостов: <b>{hosts_count}</b>
   • Активных автоматизаций: <b>{autos_count}</b>
-topic_card: |
-  📌 <b>Меню топика #{topic_id}</b>
-  • Sudo: {sudo_state}
-topic_sudo_carte_blanche: "🔓 Карт-бланш (все хосты)"
-topic_sudo_hosts: "🔓 Разрешено: {hosts}"
-topic_sudo_prompt: "🔐 По запросу"
+cp_dashboard: |
+  🎛 <b>Панель управления Antigravity Ops</b>
+  • Воркеры ACP: <b>{workers_warm}</b> активных / <b>{workers_total}</b> в пуле
+  • Хосты: <b>{hosts_count}</b> | Автоматизации: <b>{autos_count}</b>
+  • Аккаунты: <b>{accounts_count}</b> ({accounts_summary})
+  • Модель по умолчанию: <code>{default_model}</code> | Язык: <code>{ui_language}</code>
+cp_ssh_key_card: |
+  🔑 <b>Публичный SSH-ключ бота</b>
+  <pre>{pub_key}</pre>
+  <i>Добавь эту строку в ~/.ssh/authorized_keys на целевых хостах.</i>
+cp_ssh_key_missing: "⚠️ Публичный SSH-ключ не найден на сервере."
 
-hosts_title: "🖥 <b>Управляемые хосты</b> (нажми на хост для настройки sudo):"
+accounts_title: "👤 <b>Google-аккаунты</b> (всего: <b>{count}</b>)"
+accounts_empty: "👤 Аккаунтов пока нет. Нажми «Добавить Google-аккаунт (OAuth)»."
+account_card: |
+  👤 <b>Аккаунт <code>{email}</code></b>
+  • Роль: {role} | Статус: {status}
+  • Квота: {quota}
+account_role_default: "⭐ Основной"
+account_role_secondary: "Запасной"
+account_status_enabled: "🟢 Включён"
+account_status_disabled: "⏸ Отключён"
+oauth_preparing: "⏳ Запускаю изолированную OAuth-сессию для <code>{label}</code>..."
+oauth_instructions: |
+  🔐 <b>Авторизация Google для <code>{label}</code></b>
+  1. Нажми кнопку ниже и войди в Google.
+  2. Скопируй код подтверждения и отправь его ответом в этот чат.
+oauth_success: "✅ Аккаунт <code>{email}</code> успешно авторизован!"
+oauth_failed: "❌ Ошибка OAuth: <code>{error}</code>"
+oauth_unavailable: "⚠️ Менеджер OAuth-профилей не подключён."
+
+hosts_title: "🖥 <b>Управляемые хосты</b> (стр. {page}/{total_pages}, всего: {total}):"
 hosts_empty: "🖥 Управляемых хостов пока нет."
 host_card: |
   🖥 <b>Хост <code>{alias}</code></b>
   • Адрес: <code>{target}</code>
   • Политика sudo: {policy}
   • Паспорт: <code>{passport}</code>
-automations_title: "⏱ <b>Активные автоматизации</b> (нажми для остановки):"
+host_card_full: |
+  🖥 <b>Хост <code>{alias}</code></b>
+  • Адрес: <code>{target}</code>
+  • Группа: <code>{group}</code> | Права: <code>{privilege}</code> | Arch: <code>{arch}</code>
+  • Политика sudo: {policy} | Пароль sudo: {sudo_pass}
+  • Паспорт: <code>{passport}</code>
+host_sudo_pass_prompt: |
+  🔐 Отправь sudo-пароль для хоста <code>{alias}</code>.
+  <i>Твоё сообщение будет немедленно удалено после шифрования.</i>
+host_sudo_pass_saved: "✅ Sudo-пароль для <code>{alias}</code> зашифрован и сохранён."
+identities_title: "🔑 <b>SSH-профили</b> (всего: <b>{count}</b>)"
+identities_empty: "🔑 SSH-профилей пока нет."
+identity_add_prompt: |
+  🔑 Отправь профиль в формате:
+  <code>slug username [sudo_password]</code>
+  <i>Сообщение с паролем будет немедленно удалено.</i>
+identity_invalid_format: "⚠️ Неверный формат. Нужно: <code>slug username [sudo_password]</code>"
+identity_saved: "✅ SSH-профиль <code>{slug}</code> (<code>{username}</code>) сохранён."
+batch_pick_identity_title: "📥 Выбери SSH-профиль для массового импорта хостов:"
+batch_no_identities: "⚠️ Сначала создай хотя бы один SSH-профиль."
+batch_hosts_prompt: |
+  📥 Отправь список хостов для профиля <code>{slug}</code> (<code>{username}</code>), по одному в строке:
+  <code>alias hostname [port] [jump_host]</code>
+batch_hosts_invalid: "⚠️ Не удалось распознать ни одной строки хоста."
+batch_hosts_receipt_title: "📥 <b>Результаты импорта хостов:</b>"
+
+settings_title: |
+  ⚙️ <b>Настройки Antigravity Ops</b>
+  • Язык интерфейса: <code>{ui_language}</code>
+  • Модель по умолчанию: <code>{default_model}</code>
+settings_select_lang: "🌐 Выбери язык интерфейса:"
+settings_select_model: "🧠 Выбери семейство модели (текущая: <code>{current_model}</code>):"
+settings_select_variant: "🧠 Выбери вариант в семействе <code>{family}</code>:"
+models_unavailable: "⚠️ Список моделей недоступен (нет активного аккаунта или ошибка CLI)."
+
+automations_title: "⏱ <b>Автоматизации</b> (нажми для паузы/возобновления или удаления):"
 automations_empty: "⏱ Активных сенсоров и таймеров нет."
+
+topic_card: |
+  📌 <b>Меню топика #{topic_id}</b>
+  • Sudo: {sudo_state}
+topic_passport: |
+  📌 <b>Топик #{topic_id}</b> — <code>{title}</code>
+  • Сессия: <code>{session_id}</code> ({worker_state})
+  • Модель: <code>{model}</code> | Аккаунт: <code>{account}</code>
+  • Sudo: {sudo_state}
+  • Рабочая папка: <code>{cwd}</code>
+topic_sudo_carte_blanche: "🔓 Карт-бланш (все хосты)"
+topic_sudo_hosts: "🔓 Разрешено: {hosts}"
+topic_sudo_prompt: "🔐 По запросу"
+topic_sessions_title: "📜 <b>История сессий топика #{topic_id}</b> (нажми для переключения):"
+topic_sessions_empty: "📜 Сохранённых сессий в этом топике пока нет."
+topic_accounts_title: "👤 <b>Выбери Google-аккаунт для топика #{topic_id}</b>:"
+topic_side_question_prompt: |
+  💬 Отправь быстрый вопрос в сторону для топика #{topic_id}.
+  <i>Ответ не засорит основную историю сессии.</i>
+topic_staged_media_card: |
+  📎 <b>Подготовлено файлов: {count}</b>
+  {files_list}
+  <i>Отправь текст с инструкцией или нажми кнопку ниже.</i>
+topic_staged_default_prompt: "Проанализируй прикреплённые файлы."
 
 sudo_prompt: |
   🔐 <b>Запрос sudo на <code>{host}</code></b>
@@ -57,8 +184,21 @@ cb_accepted: "Принято"
 cb_expired: "Запрос уже устарел"
 cb_updated: "Обновлено"
 cb_session_reset: "✨ Сессия сброшена"
+cb_session_resumed: "📜 Сессия переключена"
 cb_turn_stopped: "🛑 Ход остановлен"
-cb_auto_paused: "⏹ Автоматизация остановлена"
+cb_auto_paused: "⏸ Автоматизация на паузе"
+cb_auto_resumed: "▶️ Автоматизация возобновлена"
+cb_auto_deleted: "🗑 Автоматизация удалена"
+cb_probing_quotas: "📊 Проверяю квоты..."
+cb_oauth_canceled: "OAuth отменён"
+cb_account_deleted: "🗑 Аккаунт удалён"
+cb_host_synced: "🔄 Паспорт хоста обновлён"
+cb_host_deleted: "🗑 Хост удалён"
+cb_model_updated: "🧠 Модель: {model}"
+cb_account_switched: "👤 Аккаунт переключён"
+cb_topic_archived: "🗄 Топик архивирован"
+cb_staged_cleared: "🗑 Файлы очищены"
+cb_action_canceled: "Отменено"
 new_topic_default_title: "Новый чат"
 cb_topic_created: "➕ Топик #{topic_id} создан"
 cb_topic_forum_only: "⛔️ Доступно только в супергруппе-форуме"

@@ -570,6 +570,20 @@ class AutomationRepository:
         rows = (await self._session.scalars(stmt)).all()
         return tuple(rows)
 
+    async def list_by_status(
+        self,
+        status: AutomationStatus,
+        *,
+        topic_db_id: int | None = None,
+    ) -> tuple[Automation, ...]:
+        """Lists automations matching a specific lifecycle status."""
+        stmt = select(Automation).where(Automation.status == status.value)
+        if topic_db_id is not None:
+            stmt = stmt.where(Automation.topic_db_id == topic_db_id)
+        stmt = stmt.order_by(Automation.id.asc())
+        rows = (await self._session.scalars(stmt)).all()
+        return tuple(rows)
+
     async def set_status(self, automation_id: int, *, status: AutomationStatus) -> None:
         """Updates lifecycle status of an automation."""
         stmt = (

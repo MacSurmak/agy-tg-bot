@@ -3,36 +3,40 @@
 Responsibility:
     Plugs cleanly into `tg-bot-template`'s `build_root_router(extra_routers=...)`
     extension point with ZERO slash commands beyond `/start`:
-    - `/start` in General / DM (`topic_id in (0, 1)`) opens the Control Panel
-      (`Hosts`, `Automations`, `Refresh`).
-    - `/start` in any Workspace Topic (`topic_id > 1`) opens the Topic Menu Card
-      (`New session`, `Hosts`, 1-tap `Sudo: Ask <-> Carte-blanche` toggle).
-    - Inline callbacks (`SudoDecisionCb`, `OpsTopicCb`, `OpsPanelCb`) control
-      sudo approvals, topic carte-blanche, host `SudoPolicy` cycling in DB,
-      automation pausing, session resets, and live turn cancellation.
+    - `/start` in General / DM (`topic_id in (0, 1)`) opens the full Control Panel
+      Dashboard (ACP workers, hosts, automations, accounts/OAuth, settings, SSH key).
+    - `/start` in any Workspace Topic (`topic_id > 1`) opens the Topic Menu Card.
+    - Inline callbacks (`SudoDecisionCb`, `OpsTopicCb`, `OpsPanelCb`,
+      `OpsAccountCb`, `OpsHostCb`, `OpsSettingCb`) control sudo approvals,
+      topic carte-blanche, Google OAuth accounts, hosts/identities/batch import,
+      settings/2-level default model picker, and automations pause/resume/delete.
     - Free-text messages inside topics route into `TopicCoordinator` -> `AcpClient`
       -> `TurnRenderer` while persisting `agy_conversation_id` and `last_user_msg_id`.
 
 Invariants:
     - STRICTLY ZERO slash commands except `/start`.
+    - Control Panel FSM handlers register BEFORE generic `F.text` topic routing.
     - Zero `Any`/`object`, zero `# noqa`, zero `# type: ignore`.
     - All user-facing strings come strictly from `OpsLexicon` (`locales/{lang}/ops.yaml`).
 
 Dependencies:
-    asyncio, dataclasses, html, pathlib, typing, aiogram, sqlalchemy.ext.asyncio,
-    bot_core.*.
+    asyncio, contextlib, dataclasses, html, pathlib, typing, aiogram,
+    sqlalchemy.ext.asyncio, bot_core.*.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import html
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
 
 from aiogram import F, Router
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import CommandStart
+from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -51,14 +55,15 @@ from bot_core.infrastructure.db.repos.ops_repos import (
     TopicRepository,
 )
 from bot_core.lexicon.schema import OpsLexicon
-from bot_core.presentation.keyboards.ops_kb import (
-    automations_panel_kb,
-    control_panel_kb,
-    host_card_kb,
-    hosts_list_kb,
-    policy_label,
-    topic_menu_kb,
+from bot_core.presentation.handlers.ops_panel import (
+    ControlPanelServices,
+    register_control_panel_handlers,
+    render_automations_screen,
+    render_control_panel_dashboard,
+    render_host_card_full,
+    render_hosts_page,
 )
+from bot_core.presentation.keyboards.ops_kb import topic_menu_kb
 from bot_core.presentation.messaging.turn_renderer import TurnRenderer
 from bot_core.presentation.ops_callbacks import (
     OpsPanelCb,
@@ -92,6 +97,7 @@ class OpsRuntime:
     renderer: TurnRenderer
     sudo_gate: SudoGate
     sudo_approver: TelegramSudoApprover
+    panel_services: ControlPanelServices = field(default_factory=ControlPanelServices)
 
 
 def _thread_id_of(message: Message) -> int:
@@ -137,54 +143,14 @@ def format_topic_card(
 
 
 async def _render_control_panel(runtime: OpsRuntime) -> tuple[str, InlineKeyboardMarkup]:
-    """Builds the Control Panel summary text and inline keyboard."""
-    async with runtime.session_factory() as session:
-        hosts = await HostRepository(session).list_active()
-        autos = await AutomationRepository(session).list_active()
-    text = runtime.lexicon.cp_title.format(
-        hosts_count=len(hosts),
-        autos_count=len(autos),
-    ).strip()
-    return text, control_panel_kb(lexicon=runtime.lexicon)
-
-
-async def _render_hosts_list(runtime: OpsRuntime) -> tuple[str, InlineKeyboardMarkup]:
-    """Builds the managed hosts list screen."""
-    async with runtime.session_factory() as session:
-        hosts = await HostRepository(session).list_active()
-    pairs = tuple((h.alias, SudoPolicy(h.sudo_policy)) for h in hosts)
-    text = runtime.lexicon.hosts_title if hosts else runtime.lexicon.hosts_empty
-    return text, hosts_list_kb(hosts=pairs, lexicon=runtime.lexicon)
-
-
-async def _render_host_card(
-    runtime: OpsRuntime,
-    *,
-    alias: str,
-) -> tuple[str, InlineKeyboardMarkup]:
-    """Builds a single-host card with its current persisted `SudoPolicy`."""
-    async with runtime.session_factory() as session:
-        host = await HostRepository(session).get_by_alias(alias)
-    if host is None:
-        return await _render_hosts_list(runtime)
-    policy = SudoPolicy(host.sudo_policy)
-    target = f"{host.username}@{host.hostname}:{host.port}"
-    text = runtime.lexicon.host_card.format(
-        alias=html.escape(host.alias),
-        target=html.escape(target),
-        policy=policy_label(policy, runtime.lexicon),
-        passport=html.escape(host.passport_path),
-    ).strip()
-    return text, host_card_kb(host_alias=host.alias, policy=policy, lexicon=runtime.lexicon)
-
-
-async def _render_automations_panel(runtime: OpsRuntime) -> tuple[str, InlineKeyboardMarkup]:
-    """Builds the active sensors & timers list screen."""
-    async with runtime.session_factory() as session:
-        autos = await AutomationRepository(session).list_active()
-    items = tuple((a.id, a.name) for a in autos)
-    text = runtime.lexicon.automations_title if autos else runtime.lexicon.automations_empty
-    return text, automations_panel_kb(items=items, lexicon=runtime.lexicon)
+    """Builds the live Control Panel dashboard text and inline keyboard."""
+    return await render_control_panel_dashboard(
+        session_factory=runtime.session_factory,
+        agent_runner=runtime.agent_runner,
+        fallback_lexicon=runtime.lexicon,
+        default_model=runtime.settings.default_model,
+        services=runtime.panel_services,
+    )
 
 
 async def _ensure_topic_row(
@@ -256,9 +222,10 @@ def _register_start_and_sudo(router: Router, runtime: OpsRuntime) -> None:
     lex = runtime.lexicon
 
     @router.message(CommandStart())
-    async def cmd_start(message: Message) -> None:
+    async def cmd_start(message: Message, state: FSMContext) -> None:
         if not _is_owner_message(message, runtime.owner_telegram_id):
             return
+        await state.clear()
         tid = _thread_id_of(message)
         if tid in _CONTROL_PANEL_THREADS:
             text, kb = await _render_control_panel(runtime)
@@ -325,10 +292,11 @@ def _register_topic_callbacks(router: Router, runtime: OpsRuntime) -> None:
 
         if isinstance(callback.message, Message):
             snap = runtime.sudo_gate.describe_grants(topic_id=tid)
-            await callback.message.edit_text(
-                format_topic_card(topic_id=tid, snapshot=snap, lexicon=lex),
-                reply_markup=topic_menu_kb(topic_id=tid, snapshot=snap, lexicon=lex),
-            )
+            with contextlib.suppress(TelegramBadRequest):
+                await callback.message.edit_text(
+                    format_topic_card(topic_id=tid, snapshot=snap, lexicon=lex),
+                    reply_markup=topic_menu_kb(topic_id=tid, snapshot=snap, lexicon=lex),
+                )
         await callback.answer(toast)
 
 
@@ -367,17 +335,19 @@ async def _create_new_forum_topic(
 
 
 def _register_panel_callbacks(router: Router, runtime: OpsRuntime) -> None:
-    """Registers Control Panel navigation, topic creation, host sudo cycling, and automation stop."""
+    """Registers Control Panel navigation, topic creation, host sudo cycling, and automations."""
     lex = runtime.lexicon
 
     @router.callback_query(OpsPanelCb.filter())
     async def cb_panel_action(
         callback: CallbackQuery,
         callback_data: OpsPanelCb,
+        state: FSMContext,
     ) -> None:
         if not _is_owner_callback(callback, runtime.owner_telegram_id):
             await callback.answer(lex.cb_owner_only, show_alert=True)
             return
+        await state.clear()
         act = callback_data.act
         target = callback_data.target
         toast = lex.cb_updated
@@ -387,36 +357,79 @@ def _register_panel_callbacks(router: Router, runtime: OpsRuntime) -> None:
             await callback.answer(msg_toast, show_alert=is_alert)
             return
 
-        if act == "host_sudo" and target:
-            async with runtime.session_factory() as session:
-                repo = HostRepository(session)
-                host = await repo.get_by_alias(target)
-                if host is not None:
-                    next_pol = cycle_sudo_policy(SudoPolicy(host.sudo_policy))
-                    await repo.set_sudo_policy(host.alias, policy=next_pol)
-                    await session.commit()
-            text, kb = await _render_host_card(runtime, alias=target)
-        elif act == "host" and target:
-            text, kb = await _render_host_card(runtime, alias=target)
-        elif act == "hosts":
-            text, kb = await _render_hosts_list(runtime)
-        elif act == "auto_stop" and target.isdigit():
-            async with runtime.session_factory() as session:
-                await AutomationRepository(session).set_status(
-                    int(target),
-                    status=AutomationStatus.PAUSED,
-                )
-                await session.commit()
-            toast = lex.cb_auto_paused
-            text, kb = await _render_automations_panel(runtime)
-        elif act == "autos":
-            text, kb = await _render_automations_panel(runtime)
-        else:
-            text, kb = await _render_control_panel(runtime)
-
+        text, kb, toast = await _dispatch_panel_screen(
+            runtime=runtime,
+            act=act,
+            target=target,
+            default_toast=toast,
+        )
         if isinstance(callback.message, Message):
-            await callback.message.edit_text(text, reply_markup=kb)
+            with contextlib.suppress(TelegramBadRequest):
+                await callback.message.edit_text(text, reply_markup=kb)
         await callback.answer(toast)
+
+
+async def _dispatch_panel_screen(
+    *,
+    runtime: OpsRuntime,
+    act: str,
+    target: str,
+    default_toast: str,
+) -> tuple[str, InlineKeyboardMarkup, str]:
+    lex = runtime.lexicon
+    toast = default_toast
+    if act == "host_sudo" and target:
+        async with runtime.session_factory() as session:
+            repo = HostRepository(session)
+            host = await repo.get_by_alias(target)
+            if host is not None:
+                next_pol = cycle_sudo_policy(SudoPolicy(host.sudo_policy))
+                await repo.set_sudo_policy(host.alias, policy=next_pol)
+                await session.commit()
+        text, kb = await render_host_card_full(
+            session_factory=runtime.session_factory,
+            lex=lex,
+            alias=target,
+        )
+    elif act == "host" and target:
+        text, kb = await render_host_card_full(
+            session_factory=runtime.session_factory,
+            lex=lex,
+            alias=target,
+        )
+    elif act == "hosts":
+        page = int(target) if target.isdigit() else 0
+        text, kb = await render_hosts_page(
+            session_factory=runtime.session_factory,
+            lex=lex,
+            page=page,
+        )
+    elif act in ("auto_stop", "auto_resume", "auto_del") and target.isdigit():
+        new_status = (
+            AutomationStatus.PAUSED
+            if act == "auto_stop"
+            else (AutomationStatus.ACTIVE if act == "auto_resume" else AutomationStatus.CANCELLED)
+        )
+        async with runtime.session_factory() as session:
+            await AutomationRepository(session).set_status(int(target), status=new_status)
+            await session.commit()
+        toast = (
+            lex.cb_auto_paused
+            if act == "auto_stop"
+            else (lex.cb_auto_resumed if act == "auto_resume" else lex.cb_auto_deleted)
+        )
+        text, kb = await render_automations_screen(
+            session_factory=runtime.session_factory,
+            lex=lex,
+        )
+    elif act == "autos":
+        text, kb = await render_automations_screen(
+            session_factory=runtime.session_factory,
+            lex=lex,
+        )
+    else:
+        text, kb = await _render_control_panel(runtime)
+    return text, kb, toast
 
 
 def _sanitize_upload_name(raw_name: str) -> str:
@@ -503,5 +516,14 @@ def build_ops_router(runtime: OpsRuntime) -> Router:
     _register_start_and_sudo(router, runtime)
     _register_topic_callbacks(router, runtime)
     _register_panel_callbacks(router, runtime)
+    register_control_panel_handlers(
+        router=router,
+        owner_id=runtime.owner_telegram_id,
+        session_factory=runtime.session_factory,
+        agent_runner=runtime.agent_runner,
+        fallback_lexicon=runtime.lexicon,
+        default_model=runtime.settings.default_model,
+        services=runtime.panel_services,
+    )
     _register_topic_messages(router, runtime)
     return router
