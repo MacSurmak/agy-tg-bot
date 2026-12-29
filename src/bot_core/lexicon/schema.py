@@ -112,6 +112,7 @@ class ErrorsLexicon(_LexiconSection):
 class OpsLexicon(_LexiconSection):
     """Button-first Antigravity Ops UI texts (Control Panel, topic menu, hosts, sudo)."""
 
+    btn_cp_new_topic: str = Field(min_length=1)
     btn_cp_hosts: str = Field(min_length=1)
     btn_cp_automations: str = Field(min_length=1)
     btn_cp_refresh: str = Field(min_length=1)
@@ -160,6 +161,9 @@ class OpsLexicon(_LexiconSection):
     cb_session_reset: str = Field(min_length=1)
     cb_turn_stopped: str = Field(min_length=1)
     cb_auto_paused: str = Field(min_length=1)
+    new_topic_default_title: str = Field(min_length=1)
+    cb_topic_created: str = Field(min_length=1)
+    cb_topic_forum_only: str = Field(min_length=1)
 
 
 class LexiconSchema(_LexiconSection):

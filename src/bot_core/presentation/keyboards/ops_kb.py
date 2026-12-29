@@ -65,6 +65,12 @@ def control_panel_kb(*, lexicon: OpsLexicon) -> InlineKeyboardMarkup:
         inline_keyboard=[
             [
                 InlineKeyboardButton(
+                    text=lexicon.btn_cp_new_topic,
+                    callback_data=OpsPanelCb(act="new_topic", target="").pack(),
+                ),
+            ],
+            [
+                InlineKeyboardButton(
                     text=lexicon.btn_cp_hosts,
                     callback_data=OpsPanelCb(act="hosts", target="").pack(),
                 ),

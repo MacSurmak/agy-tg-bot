@@ -332,8 +332,42 @@ def _register_topic_callbacks(router: Router, runtime: OpsRuntime) -> None:
         await callback.answer(toast)
 
 
+async def _create_new_forum_topic(
+    runtime: OpsRuntime,
+    callback: CallbackQuery,
+) -> tuple[str, bool]:
+    """Creates a new Telegram forum topic, provisions its cwd/DB row, and pins its menu card."""
+    lex = runtime.lexicon
+    if (
+        not isinstance(callback.message, Message)
+        or callback.message.chat.type != "supergroup"
+        or callback.bot is None
+    ):
+        return (lex.cb_topic_forum_only, True)
+    chat_id = callback.message.chat.id
+    created = await callback.bot.create_forum_topic(
+        chat_id=chat_id,
+        name=lex.new_topic_default_title,
+    )
+    new_tid = created.message_thread_id
+    await _ensure_topic_row(runtime, chat_id=chat_id, topic_id=new_tid, last_msg_id=None)
+    snap = runtime.sudo_gate.describe_grants(topic_id=new_tid)
+    card_msg = await callback.bot.send_message(
+        chat_id=chat_id,
+        message_thread_id=new_tid,
+        text=format_topic_card(topic_id=new_tid, snapshot=snap, lexicon=lex),
+        reply_markup=topic_menu_kb(topic_id=new_tid, snapshot=snap, lexicon=lex),
+    )
+    await callback.bot.pin_chat_message(
+        chat_id=chat_id,
+        message_id=card_msg.message_id,
+        disable_notification=True,
+    )
+    return (lex.cb_topic_created.format(topic_id=new_tid), False)
+
+
 def _register_panel_callbacks(router: Router, runtime: OpsRuntime) -> None:
-    """Registers Control Panel navigation, host sudo policy cycling, and automation stop."""
+    """Registers Control Panel navigation, topic creation, host sudo cycling, and automation stop."""
     lex = runtime.lexicon
 
     @router.callback_query(OpsPanelCb.filter())
@@ -347,6 +381,11 @@ def _register_panel_callbacks(router: Router, runtime: OpsRuntime) -> None:
         act = callback_data.act
         target = callback_data.target
         toast = lex.cb_updated
+
+        if act == "new_topic":
+            msg_toast, is_alert = await _create_new_forum_topic(runtime, callback)
+            await callback.answer(msg_toast, show_alert=is_alert)
+            return
 
         if act == "host_sudo" and target:
             async with runtime.session_factory() as session:
