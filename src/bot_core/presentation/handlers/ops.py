@@ -51,10 +51,13 @@ from bot_core.application.topic_coordinator import (
     TopicCoordinator,
     TopicKey,
     TopicMessageBatch,
+    save_long_prompt_to_file,
 )
 from bot_core.config.ops_settings import OpsSettings
 from bot_core.domain.ops_enums import AutomationStatus, SudoPolicy
 from bot_core.domain.ops_ports import AgentRunnerPort
+from bot_core.infrastructure.acp.client import AcpError
+from bot_core.infrastructure.agy_runtime.quota_parser import select_failover_account
 from bot_core.infrastructure.db.repos.ops_extended_repos import (
     AccountRepository,
     SessionRepository,
@@ -78,7 +81,7 @@ from bot_core.presentation.handlers.ops_topic import (
     render_topic_passport_html,
 )
 from bot_core.presentation.keyboards.ops_kb import staged_media_kb
-from bot_core.presentation.messaging.turn_renderer import TurnRenderer
+from bot_core.presentation.messaging.turn_renderer import TurnRenderer, TurnRenderResult
 from bot_core.presentation.ops_callbacks import (
     OpsPanelCb,
     SudoDecisionCb,
@@ -95,6 +98,14 @@ __all__: Final[tuple[str, ...]] = (
 )
 
 _CONTROL_PANEL_THREADS: Final[frozenset[int]] = frozenset({0, 1})
+_QUOTA_EXHAUSTION_MARKERS: Final[tuple[str, ...]] = (
+    "quota",
+    "rate limit",
+    "exhausted",
+    "429",
+    "usage limit",
+    "too many requests",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +123,7 @@ class OpsRuntime:
     sudo_approver: TelegramSudoApprover
     panel_services: ControlPanelServices = field(default_factory=ControlPanelServices)
     evict_topic_fn: Callable[[int], Awaitable[None]] | None = None
+    refresh_pinned_card_fn: Callable[[int, int], Awaitable[None]] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -248,11 +260,74 @@ async def _resolve_account_execution_env(
     return (account.id, account.display_email, env)
 
 
+def _is_quota_exhausted_text(raw_text: str) -> bool:
+    """Returns True if an ACP error message indicates Google quota/rate-limit exhaustion."""
+    lowered = raw_text.lower()
+    return any(marker in lowered for marker in _QUOTA_EXHAUSTION_MARKERS)
+
+
+async def _try_select_failover_account(
+    runtime: OpsRuntime,
+    *,
+    topic_db_id: int,
+    topic_id: int,
+    failed_account_id: int | None,
+) -> tuple[int, str, dict[str, str]] | None:
+    """Selects a backup Google account, persists assignment, evicts worker, and builds env."""
+    profile_mgr = runtime.panel_services.profile_manager
+    if profile_mgr is None or failed_account_id is None:
+        return None
+    async with runtime.session_factory() as session:
+        enabled = await AccountRepository(session).list_enabled_accounts()
+        backup = select_failover_account(
+            current_account_id=failed_account_id,
+            enabled_accounts=enabled,
+        )
+        if backup is None:
+            return None
+        await TopicRepository(session).update_assigned_account(
+            topic_db_id,
+            account_id=backup.id,
+            account_name=backup.display_email,
+        )
+        await session.commit()
+    if runtime.evict_topic_fn is not None:
+        await runtime.evict_topic_fn(topic_id)
+    env = await profile_mgr.ensure_account_env(backup)
+    return (backup.id, backup.display_email, env)
+
+
+async def _run_turn_attempt(
+    runtime: OpsRuntime,
+    *,
+    batch: TopicMessageBatch,
+    ctx: _TopicTurnContext,
+    account_slug: str | None,
+    account_env: dict[str, str] | None,
+) -> TurnRenderResult:
+    events = runtime.agent_runner.run_turn(
+        topic_id=batch.topic_key.thread_id,
+        conversation_id=ctx.conversation_id,
+        prompt=batch.text,
+        cwd_path=ctx.cwd_path,
+        attachments=batch.attachments,
+        model_slug=ctx.model if ctx.model else runtime.settings.default_model,
+        account_env=account_env,
+        account_slug=account_slug if account_slug is not None else ctx.account_name,
+    )
+    return await runtime.renderer.render_stream(
+        chat_id=batch.topic_key.chat_id,
+        thread_id=batch.topic_key.thread_id,
+        events=events,
+        reply_to_message_id=batch.reply_to_message_id,
+    )
+
+
 async def execute_topic_turn(
     runtime: OpsRuntime,
     batch: TopicMessageBatch,
 ) -> None:
-    """Executes one coalesced user or wake turn through `AcpClient` and `TurnRenderer`."""
+    """Executes one coalesced turn with automatic quota failover and pinned-card refresh."""
     ctx = await _ensure_topic_row(
         runtime,
         chat_id=batch.topic_key.chat_id,
@@ -264,22 +339,34 @@ async def execute_topic_turn(
         assigned_account_id=ctx.assigned_account_id,
     )
     started_at = time.monotonic()
-    events = runtime.agent_runner.run_turn(
-        topic_id=batch.topic_key.thread_id,
-        conversation_id=ctx.conversation_id,
-        prompt=batch.text,
-        cwd_path=ctx.cwd_path,
-        attachments=batch.attachments,
-        model_slug=ctx.model if ctx.model else runtime.settings.default_model,
-        account_env=account_env,
-        account_slug=account_slug if account_slug is not None else ctx.account_name,
-    )
-    render_res = await runtime.renderer.render_stream(
-        chat_id=batch.topic_key.chat_id,
-        thread_id=batch.topic_key.thread_id,
-        events=events,
-        reply_to_message_id=batch.reply_to_message_id,
-    )
+    try:
+        render_res = await _run_turn_attempt(
+            runtime,
+            batch=batch,
+            ctx=ctx,
+            account_slug=account_slug,
+            account_env=account_env,
+        )
+    except AcpError as exc:
+        if not _is_quota_exhausted_text(str(exc)):
+            raise
+        failover = await _try_select_failover_account(
+            runtime,
+            topic_db_id=ctx.topic_db_id,
+            topic_id=batch.topic_key.thread_id,
+            failed_account_id=account_id,
+        )
+        if failover is None:
+            raise
+        account_id, account_slug, account_env = failover
+        render_res = await _run_turn_attempt(
+            runtime,
+            batch=batch,
+            ctx=ctx,
+            account_slug=account_slug,
+            account_env=account_env,
+        )
+
     elapsed_sec = max(0.0, time.monotonic() - started_at)
     if render_res.session_id:
         async with runtime.session_factory() as session:
@@ -308,6 +395,11 @@ async def execute_topic_turn(
                 turn_delta_duration_sec=elapsed_sec,
             )
             await session.commit()
+    if runtime.refresh_pinned_card_fn is not None:
+        await runtime.refresh_pinned_card_fn(
+            batch.topic_key.chat_id,
+            batch.topic_key.thread_id,
+        )
 
 
 def _register_start_and_sudo(router: Router, runtime: OpsRuntime) -> None:
@@ -374,7 +466,7 @@ async def _create_new_forum_topic(
         name=lex.new_topic_default_title,
     )
     new_tid = created.message_thread_id
-    await _ensure_topic_row(runtime, chat_id=chat_id, topic_id=new_tid, last_msg_id=None)
+    ctx = await _ensure_topic_row(runtime, chat_id=chat_id, topic_id=new_tid, last_msg_id=None)
     text, kb = await render_topic_passport_html(
         chat_id=chat_id,
         topic_id=new_tid,
@@ -395,6 +487,12 @@ async def _create_new_forum_topic(
         message_id=card_msg.message_id,
         disable_notification=True,
     )
+    async with runtime.session_factory() as session:
+        await TopicRepository(session).set_pinned_card_msg_id(
+            ctx.topic_db_id,
+            msg_id=card_msg.message_id,
+        )
+        await session.commit()
     return (lex.cb_topic_created.format(topic_id=new_tid), False)
 
 
@@ -542,10 +640,23 @@ def _register_topic_messages(
         tid = _thread_id_of(message)
         key = TopicKey(chat_id=message.chat.id, thread_id=tid)
         staged = runtime.coordinator.pop_staged_attachments(key)
+        prompts_dir = Path(runtime.settings.topics_root_dir) / f"topic_{tid}" / "prompts"
+        spilled = await asyncio.to_thread(
+            save_long_prompt_to_file,
+            text,
+            target_dir=prompts_dir,
+            filename=f"prompt_{message.message_id}.md",
+        )
+        if spilled is not None:
+            attachments = (*staged, str(spilled))
+            prompt_text = f"Read full prompt from attached file: {spilled.name}"
+        else:
+            attachments = staged
+            prompt_text = text
         await runtime.coordinator.submit_message(
             key=key,
-            text=text,
-            attachments=staged,
+            text=prompt_text,
+            attachments=attachments,
             message_id=message.message_id,
             on_turn=on_turn,
             on_steer=on_steer,

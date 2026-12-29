@@ -64,6 +64,7 @@ from bot_core.domain.ops_enums import (
 from bot_core.domain.ops_ports import AcpWorkerSnapshot
 from bot_core.infrastructure.acp.client import AcpClient, AcpClientConfig
 from bot_core.infrastructure.agy_runtime.cli_inspector import AgyCliInspector
+from bot_core.infrastructure.agy_runtime.history_reader import AgyHistoryReader
 from bot_core.infrastructure.agy_runtime.profile_manager import AgyProfileManager
 from bot_core.infrastructure.crypto.fernet import FernetVault
 from bot_core.infrastructure.db.repos.ops_extended_repos import AccountRepository
@@ -82,6 +83,7 @@ from bot_core.infrastructure.mcp.http_server import (
 from bot_core.infrastructure.secrets.redactor import SecretRedactor
 from bot_core.infrastructure.ssh.asyncssh_pool import AsyncSshPool
 from bot_core.lexicon.loader import LexiconRegistry
+from bot_core.lexicon.schema import OpsLexicon
 from bot_core.presentation.handlers.chat_member import router as chat_member_router
 from bot_core.presentation.handlers.errors import router as errors_router
 from bot_core.presentation.handlers.ops import (
@@ -91,6 +93,7 @@ from bot_core.presentation.handlers.ops import (
 )
 from bot_core.presentation.handlers.ops_panel import ControlPanelServices
 from bot_core.presentation.handlers.ops_topic import render_topic_passport_html
+from bot_core.presentation.keyboards.ops_kb import live_progress_kb
 from bot_core.presentation.messaging.turn_renderer import TelegramTurnSink, TurnRenderer
 from bot_core.presentation.sudo_approver import SudoPromptTransport, TelegramSudoApprover
 from bot_core.presentation.topic_emoji_registry import TopicEmojiRegistry
@@ -106,6 +109,7 @@ _DEFAULT_PROFILES_SUBDIR: Final[str] = "profiles"
 _DEFAULT_SSH_KEY_PATH: Final[Path] = Path("/etc/agy-bot/ssh/id_ed25519")
 _DEFAULT_SSH_PORT: Final[int] = 22
 _DEFAULT_COOLDOWN_SEC: Final[int] = 60
+_AUTOMATION_TICK_LOOP_SEC: Final[float] = 15.0
 
 
 def build_acp_command_prefix(ops: OpsSettings) -> tuple[str, ...]:
@@ -130,8 +134,8 @@ def _collect_initial_secrets(settings: Settings) -> tuple[str, ...]:
     return tuple(v for v in values if v)
 
 
-def _build_turn_sink(bot: Bot) -> TelegramTurnSink:
-    """Creates a `TelegramTurnSink` backed by `aiogram.Bot`."""
+def _build_turn_sink(bot: Bot, *, lexicon: OpsLexicon) -> TelegramTurnSink:
+    """Creates a `TelegramTurnSink` backed by `aiogram.Bot` with live Stop button."""
 
     async def _send_html(
         chat_id: int,
@@ -147,8 +151,43 @@ def _build_turn_sink(bot: Bot) -> TelegramTurnSink:
         )
         return sent.message_id
 
+    async def _send_progress_html(
+        chat_id: int,
+        thread_id: int,
+        text: str,
+        reply_to: int | None,
+    ) -> int:
+        kb = live_progress_kb(topic_id=thread_id, lexicon=lexicon) if thread_id > 0 else None
+        sent = await bot.send_message(
+            chat_id=chat_id,
+            text=text,
+            message_thread_id=thread_id if thread_id > 0 else None,
+            reply_to_message_id=reply_to,
+            reply_markup=kb,
+        )
+        return sent.message_id
+
     async def _edit_html(chat_id: int, msg_id: int, text: str) -> None:
-        await bot.edit_message_text(chat_id=chat_id, message_id=msg_id, text=text)
+        await bot.edit_message_text(
+            chat_id=chat_id,
+            message_id=msg_id,
+            text=text,
+            reply_markup=None,
+        )
+
+    async def _edit_progress_html(
+        chat_id: int,
+        thread_id: int,
+        msg_id: int,
+        text: str,
+    ) -> None:
+        kb = live_progress_kb(topic_id=thread_id, lexicon=lexicon) if thread_id > 0 else None
+        await bot.edit_message_text(
+            chat_id=chat_id,
+            message_id=msg_id,
+            text=text,
+            reply_markup=kb,
+        )
 
     async def _delete_msg(chat_id: int, msg_id: int) -> None:
         await bot.delete_message(chat_id=chat_id, message_id=msg_id)
@@ -157,6 +196,8 @@ def _build_turn_sink(bot: Bot) -> TelegramTurnSink:
         send_html=_send_html,
         edit_html=_edit_html,
         delete_message=_delete_msg,
+        send_progress_html=_send_progress_html,
+        edit_progress_html=_edit_progress_html,
     )
 
 
@@ -462,6 +503,7 @@ class OpsApplication:
             profile_manager=self.profile_manager,
             workspaces_root_dir=Path(ops.topics_root_dir),
         )
+        self.history_reader = AgyHistoryReader(agy_home_dir=agy_home_dir)
         self.emoji_registry = TopicEmojiRegistry(
             config_path=agy_home_dir / ".gemini" / "topic_emoji_packs.json",
         )
@@ -487,7 +529,7 @@ class OpsApplication:
         )
         self.coordinator = TopicCoordinator(debounce_sec=ops.burst_debounce_sec)
         self.renderer = TurnRenderer(
-            sink=_build_turn_sink(bot),
+            sink=_build_turn_sink(bot, lexicon=self._ops_lex),
             redactor=self.redactor,
         )
         self.panel_services = ControlPanelServices(
@@ -499,6 +541,7 @@ class OpsApplication:
             profiles_data_dir=Path(ops.topics_root_dir) / _DEFAULT_PROFILES_SUBDIR,
             default_ssh_key_path=self._ssh_key_path,
             get_pool_snapshots=self._get_pool_snapshots,
+            history_reader=self.history_reader,
         )
         self.runtime = OpsRuntime(
             owner_telegram_id=self._owner_id,
@@ -512,6 +555,7 @@ class OpsApplication:
             sudo_approver=self.sudo_approver,
             panel_services=self.panel_services,
             evict_topic_fn=self._evict_topic,
+            refresh_pinned_card_fn=self._refresh_pinned_card,
         )
         self.automation_runner = AutomationRunner(
             session_factory=session_factory,
@@ -519,8 +563,10 @@ class OpsApplication:
             coordinator=self.coordinator,
             on_wake_turn=self._run_wake_turn,
             on_reflex_report=self._send_reflex_report,
+            stream_starter=self.executor.stream_command,
             settings=ops,
         )
+        self._automation_tick_task: asyncio.Task[None] | None = None
 
     def _bind_mcp_session(self, topic_id: int) -> McpSessionBinding:
         return self.mcp_server.register_session(topic_id=topic_id)
@@ -530,6 +576,31 @@ class OpsApplication:
 
     async def _evict_topic(self, topic_id: int) -> None:
         await self.acp_client.evict_topic(topic_id=topic_id)
+
+    async def _refresh_pinned_card(self, chat_id: int, topic_id: int) -> None:
+        async with self._session_factory() as session:
+            topic = await TopicRepository(session).get_by_chat_topic(
+                chat_id=chat_id,
+                topic_id=topic_id,
+            )
+        if topic is None or topic.pinned_card_msg_id is None:
+            return
+        text, kb = await render_topic_passport_html(
+            chat_id=chat_id,
+            topic_id=topic_id,
+            session_factory=self._session_factory,
+            sudo_gate=self.sudo_gate,
+            lexicon=self._ops_lex,
+            default_model=self._settings.ops.default_model,
+            services=self.panel_services,
+        )
+        with contextlib.suppress(TelegramAPIError):
+            await self._bot.edit_message_text(
+                chat_id=chat_id,
+                message_id=topic.pinned_card_msg_id,
+                text=text,
+                reply_markup=kb,
+            )
 
     async def _on_account_email_detected(self, account_id: int, email: str) -> None:
         async with self._session_factory() as session:
@@ -689,7 +760,7 @@ class OpsApplication:
             cwd_path = Path(self._settings.ops.topics_root_dir) / f"topic_{new_tid}"
             await asyncio.to_thread(cwd_path.mkdir, parents=True, exist_ok=True)
             async with session_factory() as session:
-                await TopicRepository(session).create(
+                created_topic = await TopicRepository(session).create(
                     chat_id=self._ops_chat_id,
                     topic_id=new_tid,
                     title=title[:128],
@@ -719,6 +790,12 @@ class OpsApplication:
                     message_id=card_msg.message_id,
                     disable_notification=True,
                 )
+            async with session_factory() as session:
+                await TopicRepository(session).set_pinned_card_msg_id(
+                    created_topic.id,
+                    msg_id=card_msg.message_id,
+                )
+                await session.commit()
             return {
                 "status": "created",
                 "topic_id": new_tid,
@@ -755,8 +832,18 @@ class OpsApplication:
         desc = self._lexicon.get(self._settings.telegram.default_language).common.cmd_start_desc
         await self._bot.set_my_commands([BotCommand(command="start", description=desc)])
 
+    async def _automation_tick_loop(self) -> None:
+        while True:
+            await asyncio.sleep(_AUTOMATION_TICK_LOOP_SEC)
+            try:
+                await self.tick_automations()
+            except asyncio.CancelledError:
+                raise
+            except (OSError, RuntimeError, ValueError) as exc:
+                logger.opt(exception=exc).warning("Periodic automation tick failed")
+
     async def start(self) -> None:
-        """Starts MCP server, loads emoji registry, prewarms models, and starts stream watchers."""
+        """Starts MCP server, loads emoji registry, prewarms models, watchers, and tick loop."""
         await self.mcp_server.start()
         with contextlib.suppress(TelegramAPIError):
             await self.emoji_registry.load_from_bot(self._bot)
@@ -765,14 +852,26 @@ class OpsApplication:
         if accounts:
             self.cli_inspector.start_background_prewarm(accounts)
         await self.automation_runner.start_stream_watchers()
+        if self._automation_tick_task is None or self._automation_tick_task.done():
+            self._automation_tick_task = asyncio.create_task(self._automation_tick_loop())
         logger.info("Antigravity Ops MCP server listening at {}", self.mcp_server.url)
+
+    @property
+    def is_tick_loop_running(self) -> bool:
+        """Returns True while the periodic automation tick loop task is active."""
+        return self._automation_tick_task is not None and not self._automation_tick_task.done()
 
     async def tick_automations(self) -> TickSummary:
         """Runs one zero-token sensor/timer evaluation tick."""
         return await self.automation_runner.tick()
 
     async def stop(self) -> None:
-        """Deterministically stops watchers, ACP workers, MCP server, and SSH pool."""
+        """Deterministically stops tick loop, watchers, ACP workers, MCP server, and SSH pool."""
+        if self._automation_tick_task is not None and not self._automation_tick_task.done():
+            self._automation_tick_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._automation_tick_task
+        self._automation_tick_task = None
         await self.automation_runner.stop_stream_watchers()
         await self.acp_client.close()
         await self.mcp_server.stop()

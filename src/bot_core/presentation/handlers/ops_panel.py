@@ -55,6 +55,7 @@ from bot_core.domain.ops_enums import AutomationStatus, SudoPolicy
 from bot_core.domain.ops_models import GoogleAccount
 from bot_core.domain.ops_ports import AcpWorkerSnapshot, AgentRunnerPort
 from bot_core.infrastructure.agy_runtime.cli_inspector import AgyCliError, AgyCliInspector
+from bot_core.infrastructure.agy_runtime.history_reader import AgyHistoryReader
 from bot_core.infrastructure.agy_runtime.profile_manager import (
     AgyProfileManager,
     PendingOAuthSession,
@@ -133,6 +134,7 @@ class ControlPanelServices:
     profiles_data_dir: Path | None = None
     default_ssh_key_path: Path | None = None
     get_pool_snapshots: Callable[[], Awaitable[tuple[AcpWorkerSnapshot, ...]]] | None = None
+    history_reader: AgyHistoryReader | None = None
 
 
 @dataclass(slots=True)

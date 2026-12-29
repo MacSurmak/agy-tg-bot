@@ -61,6 +61,8 @@ class TelegramTurnSink:
     send_html: Callable[[int, int, str, int | None], Awaitable[int]]
     edit_html: Callable[[int, int, str], Awaitable[None]]
     delete_message: Callable[[int, int], Awaitable[None]]
+    send_progress_html: Callable[[int, int, str, int | None], Awaitable[int]] | None = None
+    edit_progress_html: Callable[[int, int, int, str], Awaitable[None]] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -212,11 +214,23 @@ class TurnRenderer:
             return
 
         if state.progress_msg_id is None:
-            state.progress_msg_id = await self._sink.send_html(
+            send_fn = (
+                self._sink.send_progress_html
+                if self._sink.send_progress_html is not None
+                else self._sink.send_html
+            )
+            state.progress_msg_id = await send_fn(
                 chat_id,
                 thread_id,
                 live_html,
                 reply_to_message_id,
+            )
+        elif self._sink.edit_progress_html is not None:
+            await self._sink.edit_progress_html(
+                chat_id,
+                thread_id,
+                state.progress_msg_id,
+                live_html,
             )
         else:
             await self._sink.edit_html(chat_id, state.progress_msg_id, live_html)

@@ -29,7 +29,7 @@ import difflib
 import shlex
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -820,3 +820,23 @@ class OpsRemoteExecutor:
 
         msg = f"Unsupported task_manage action: '{action}'"
         raise ValueError(msg)
+
+    async def stream_command(self, host_alias: str, command: str) -> AsyncIterator[str]:
+        """Streams redacted stdout lines from a continuous remote command via SSH."""
+        target = await self._resolve_target(host_alias)
+        wrapped = build_remote_bash_command(command=command, sudo=False)
+        handle = await self._transport.start_process(target.endpoints, wrapped, None)
+        buf = ""
+        try:
+            while True:
+                chunk = await handle.read_stdout(4096)
+                if not chunk:
+                    break
+                buf += chunk.decode("utf-8", errors="replace")
+                while "\n" in buf:
+                    raw_line, buf = buf.split("\n", 1)
+                    yield self._redactor.redact(raw_line.rstrip("\r"))
+            if buf.strip():
+                yield self._redactor.redact(buf.rstrip("\r"))
+        finally:
+            await handle.terminate()

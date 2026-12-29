@@ -24,6 +24,7 @@ Dependencies:
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import html
 from collections.abc import Awaitable, Callable
@@ -43,6 +44,7 @@ from bot_core.application.topic_coordinator import (
 )
 from bot_core.domain.ops_ports import AgentRunnerPort
 from bot_core.infrastructure.agy_runtime.cli_inspector import AgyCliError
+from bot_core.infrastructure.agy_runtime.history_reader import AgyHistoryError
 from bot_core.infrastructure.db.repos.ops_extended_repos import (
     AccountRepository,
     SessionRepository,
@@ -387,7 +389,7 @@ async def _handle_topic_submenu_cb(
                 else ()
             )
         active_cid = topic.agy_conversation_id if topic is not None else None
-        sess_items = tuple(
+        merged_items: list[SessionButtonItem] = [
             SessionButtonItem(
                 conversation_id=s.conversation_id,
                 turns_count=s.turns_count,
@@ -395,7 +397,30 @@ async def _handle_topic_submenu_cb(
                 is_active=(s.conversation_id == active_cid),
             )
             for s in sess_rows
-        )
+        ]
+        seen_cids = {s.conversation_id for s in sess_rows}
+        if services.history_reader is not None and len(merged_items) < _SESSIONS_LIMIT:
+            with contextlib.suppress(AgyHistoryError):
+                ext_convs = await asyncio.to_thread(
+                    services.history_reader.list_recent_root_conversations,
+                    limit=_SESSIONS_LIMIT,
+                )
+                for conv in ext_convs:
+                    cid_str = str(conv.conversation_id)
+                    if cid_str in seen_cids:
+                        continue
+                    seen_cids.add(cid_str)
+                    merged_items.append(
+                        SessionButtonItem(
+                            conversation_id=cid_str,
+                            turns_count=0,
+                            cumulative_tokens=0,
+                            is_active=(conv.conversation_id == active_cid),
+                        ),
+                    )
+                    if len(merged_items) >= _SESSIONS_LIMIT:
+                        break
+        sess_items = tuple(merged_items)
         text = (
             lexicon.topic_sessions_title.format(topic_id=topic_id)
             if sess_items
