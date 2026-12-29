@@ -3,7 +3,8 @@
 Responsibility:
     Defines immutable value objects and structural typing contracts (`Protocol`)
     for remote SSH execution, background jobs, sudo approval, secret redaction,
-    and `agy acp` session control so layers stay strictly decoupled and testable.
+    dynamic runtime settings, quota snapshots, and `agy acp` session control
+    so layers stay strictly decoupled and testable.
 
 Invariants:
     - Every DTO is `@dataclass(frozen=True, slots=True)`.
@@ -32,15 +33,46 @@ __all__: Final[tuple[str, ...]] = (
     "AcpUsageSnapshot",
     "AgentRunnerPort",
     "BackgroundJobInfo",
+    "DynamicOpsSettings",
     "ExecRequest",
     "ExecResult",
     "FileEditResult",
     "FileReadResult",
+    "QuotaGroupSnapshot",
     "RemoteExecutorPort",
     "SecretRedactorPort",
     "SudoApprovalRequest",
     "SudoApproverPort",
+    "SystemSettingView",
 )
+
+
+@dataclass(frozen=True, slots=True)
+class DynamicOpsSettings:
+    """Validated runtime settings persisted in PostgreSQL `system_settings`."""
+
+    ui_language: str
+    default_model: str
+    dashboard_msg_id: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SystemSettingView:
+    """Read-only display row for a single entry in `system_settings`."""
+
+    key: str
+    value_raw: str
+    description: str
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class QuotaGroupSnapshot:
+    """Remaining quota percentage and reset timestamp for one model family."""
+
+    group_key: str
+    remaining_pct: int
+    reset_at: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

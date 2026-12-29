@@ -371,17 +371,19 @@ class OpsRemoteExecutor:
             repo = HostRepository(session)
             chain = await repo.resolve_jump_chain(host_alias)
             endpoints_list: list[SshEndpoint] = []
+            target_identity: SshIdentity | None = None
             for hop in chain:
                 identity = await repo.get_identity_by_id(hop.identity_id)
                 if identity is None:
                     msg = f"SSH identity id={hop.identity_id} for host '{hop.alias}' not found"
                     raise KeyError(msg)
+                target_identity = identity
                 endpoints_list.append(
                     _host_to_endpoint(hop, identity, decrypt_fn=self._decrypt_fn),
                 )
             target = chain[-1]
             sudo_password = _decrypt_optional(
-                target.sudo_password_enc,
+                HostRepository.resolve_sudo_password_enc(target, target_identity),
                 self._decrypt_fn,
             )
             return _ResolvedTarget(

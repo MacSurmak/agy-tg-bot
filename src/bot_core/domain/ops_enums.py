@@ -21,12 +21,26 @@ from typing import Final
 __all__: Final[tuple[str, ...]] = (
     "AutomationKind",
     "AutomationStatus",
+    "HostArch",
+    "HostPrivilegeMode",
     "JobStatus",
+    "NotifyPolicy",
+    "SensorTriggerCondition",
+    "SensorWakeMode",
     "SteeringAction",
     "SudoApprovalDecision",
     "SudoPolicy",
+    "TopicKind",
     "TurnStatus",
 )
+
+
+class TopicKind(StrEnum):
+    """Classification of a Telegram Forum Topic managed by Antigravity Ops."""
+
+    CONTROL_PANEL = "control_panel"
+    PERMANENT_WORKSPACE = "permanent_workspace"
+    TASK_TOPIC = "task_topic"
 
 
 class SudoPolicy(StrEnum):
@@ -45,6 +59,23 @@ class SudoApprovalDecision(StrEnum):
     ALLOW_TOPIC_ALL = "allow_topic_all"
     DENY = "deny"
     EXPIRED = "expired"
+
+
+class HostPrivilegeMode(StrEnum):
+    """Probed privilege escalation capability on a remote SSH host."""
+
+    ROOT_DIRECT = "root_direct"
+    SUDO_NOPASSWD = "sudo_nopasswd"
+    SUDO_PASSWORD = "sudo_password"
+    UNPRIVILEGED_ONLY = "unprivileged_only"
+
+
+class HostArch(StrEnum):
+    """Probed CPU architecture of a remote SSH host."""
+
+    X86_64 = "x86_64"
+    AARCH64 = "aarch64"
+    UNSUPPORTED = "unsupported"
 
 
 class JobStatus(StrEnum):
@@ -73,6 +104,30 @@ class AutomationStatus(StrEnum):
     TRIGGERED = "triggered"
     CANCELLED = "cancelled"
     FAILED = "failed"
+
+
+class NotifyPolicy(StrEnum):
+    """Delivery rule for automation wake turns and sensor reports."""
+
+    ALWAYS = "always"
+    ALERT_ONLY = "alert_only"
+
+
+class SensorTriggerCondition(StrEnum):
+    """Condition evaluated by a zero-token sensor before triggering reflex or LLM wake."""
+
+    ON_EXIT_ZERO = "on_exit_zero"
+    ON_EXIT_NONZERO = "on_exit_nonzero"
+    ON_OUTPUT_CHANGE = "on_output_change"
+    ON_REGEX_MATCH = "on_regex_match"
+
+
+class SensorWakeMode(StrEnum):
+    """Determines whether a triggered sensor wakes the LLM or stays 0-token."""
+
+    ALWAYS = "always"
+    ON_ACTION_FAILURE = "on_action_failure"
+    NEVER = "never"
 
 
 class TurnStatus(StrEnum):
