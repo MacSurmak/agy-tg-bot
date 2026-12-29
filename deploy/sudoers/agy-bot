@@ -1,3 +1,4 @@
-# Narrow privilege-transition rule: agy-bot may ONLY spawn `agy acp` as `agy-agent`.
+# Narrow privilege-transition rules: agy-bot may ONLY spawn `agy` subcommands as `agy-agent`
+# with isolated profile environment variables preserved (SETENV).
 # Install to /etc/sudoers.d/agy-bot with mode 0440 (root:root) and validate with `visudo -cf`.
-agy-bot ALL=(agy-agent) NOPASSWD: /usr/local/bin/agy acp *
+agy-bot ALL=(agy-agent) NOPASSWD:SETENV: /usr/local/bin/agy, /usr/local/bin/agy acp *, /usr/local/bin/agy models, /usr/local/bin/agy --print /usage *
