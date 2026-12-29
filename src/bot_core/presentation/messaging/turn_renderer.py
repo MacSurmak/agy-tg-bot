@@ -38,6 +38,7 @@ from bot_core.domain.ops_ports import (
     AcpUsageSnapshot,
     SecretRedactorPort,
 )
+from bot_core.presentation.messaging.gfm_html import markdown_to_telegram_html
 from bot_core.presentation.messaging.splitter import split_html_text
 
 __all__: Final[tuple[str, ...]] = (
@@ -82,14 +83,23 @@ def format_token_count(tokens: int) -> str:
     return str(tokens)
 
 
-def _format_usage_footer(usage: AcpUsageSnapshot | None) -> str:
-    """Builds the compact HTML footer displaying active context window size and model."""
+def _format_usage_footer(
+    usage: AcpUsageSnapshot | None,
+    *,
+    elapsed_sec: float | None = None,
+) -> str:
+    """Builds the compact HTML footer displaying duration, real context window size, model, and account."""
     if usage is None:
         return ""
+    parts: list[str] = []
+    if elapsed_sec is not None and elapsed_sec >= 0.0:
+        parts.append(f"⏱ {elapsed_sec:.1f}s")
     ctx_str = format_token_count(usage.context_tokens)
-    model_str = html.escape(usage.model)
-    acct_part = f" · {html.escape(usage.account_name)}" if usage.account_name else ""
-    return f"\n\n<i>📊 {ctx_str} ctx · {model_str}{acct_part}</i>"
+    parts.append(f"📊 {ctx_str} ctx")
+    parts.append(f"🧠 {html.escape(usage.model)}")
+    if usage.account_name:
+        parts.append(f"👤 {html.escape(usage.account_name)}")
+    return "\n\n<i>" + " │ ".join(parts) + "</i>"
 
 
 class _RenderState:
@@ -99,7 +109,9 @@ class _RenderState:
         "last_edit_mono",
         "last_rendered_live",
         "progress_msg_id",
+        "sealed_pages",
         "session_id",
+        "start_mono",
         "status",
         "text_chunks",
         "thought_chunks",
@@ -115,6 +127,8 @@ class _RenderState:
         self.text_chunks: list[str] = []
         self.usage: AcpUsageSnapshot | None = None
         self.progress_msg_id: int | None = None
+        self.sealed_pages: int = 0
+        self.start_mono: float = 0.0
         self.last_edit_mono: float = 0.0
         self.last_rendered_live: str = ""
 
@@ -179,6 +193,19 @@ class TurnRenderer:
         now = self._clock()
         if not force and state.progress_msg_id is not None and (now - state.last_edit_mono) < self._edit_interval_sec:
             return
+
+        raw_trace = self._build_trace_body(state, max_chars=_LIVE_TRACE_MAX_CHARS * 2)
+        if state.progress_msg_id is not None and len(raw_trace) > _LIVE_TRACE_MAX_CHARS:
+            state.sealed_pages += 1
+            sealed_html = self._build_collapsed_trace_html(
+                state,
+                status_label=f"📜 <b>Trace (page {state.sealed_pages})</b>",
+            )
+            await self._sink.edit_html(chat_id, state.progress_msg_id, sealed_html)
+            state.tool_lines.clear()
+            state.thought_chunks.clear()
+            state.progress_msg_id = None
+            state.last_rendered_live = ""
 
         live_html = self._build_live_html(state)
         if live_html == state.last_rendered_live:
@@ -253,6 +280,7 @@ class TurnRenderer:
     ) -> TurnRenderResult:
         """Streams events to Telegram with guaranteed `try/finally` progress cleanup."""
         state = _RenderState()
+        state.start_mono = self._clock()
         sent_ids: list[int] = []
         failed_exc: BaseException | None = None
 
@@ -290,7 +318,11 @@ class TurnRenderer:
         final_raw = "".join(state.text_chunks).strip()
         final_clean = self._redactor.redact(final_raw)
         if final_clean:
-            body_html = html.escape(final_clean) + _format_usage_footer(state.usage)
+            elapsed = max(0.0, self._clock() - state.start_mono)
+            body_html = markdown_to_telegram_html(final_clean) + _format_usage_footer(
+                state.usage,
+                elapsed_sec=elapsed,
+            )
             for idx, chunk in enumerate(split_html_text(body_html)):
                 reply_id = reply_to_message_id if idx == 0 else None
                 msg_id = await self._sink.send_html(chat_id, thread_id, chunk, reply_id)

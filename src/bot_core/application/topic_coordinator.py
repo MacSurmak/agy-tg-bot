@@ -30,6 +30,7 @@ from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Final
 
 __all__: Final[tuple[str, ...]] = (
@@ -38,9 +39,11 @@ __all__: Final[tuple[str, ...]] = (
     "TopicMessageBatch",
     "TopicSteerCallback",
     "TopicTurnCallback",
+    "save_long_prompt_to_file",
 )
 
 _DEFAULT_MAX_SLOTS: Final[int] = 10_000
+_DEFAULT_LONG_PROMPT_CHARS: Final[int] = 4000
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,6 +81,7 @@ class _TopicSlot:
         "pending_texts",
         "pending_wakes",
         "running",
+        "staged_attachments",
     )
 
     def __init__(self) -> None:
@@ -88,6 +92,7 @@ class _TopicSlot:
         self.last_message_id: int | None = None
         self.running: bool = False
         self.debounce_task: asyncio.Task[None] | None = None
+        self.staged_attachments: list[str] = []
 
     @property
     def is_idle(self) -> bool:
@@ -97,6 +102,7 @@ class _TopicSlot:
             and not self.pending_texts
             and not self.pending_attachments
             and not self.pending_wakes
+            and not self.staged_attachments
             and (self.debounce_task is None or self.debounce_task.done())
         )
 
@@ -278,3 +284,48 @@ class TopicCoordinator:
         if slot.running:
             return
         await self._drain_slot(key=key, slot=slot, on_turn=on_turn)
+
+    def stage_attachments(self, key: TopicKey, paths: tuple[str, ...]) -> tuple[str, ...]:
+        """Stages uploaded media paths for `key` until the user sends or clears them."""
+        slot = self._slot(key)
+        slot.staged_attachments.extend(paths)
+        return tuple(slot.staged_attachments)
+
+    def get_staged_attachments(self, key: TopicKey) -> tuple[str, ...]:
+        """Returns currently staged media paths for `key`."""
+        slot = self._slots.get(key)
+        return tuple(slot.staged_attachments) if slot is not None else ()
+
+    def pop_staged_attachments(self, key: TopicKey) -> tuple[str, ...]:
+        """Returns and clears all staged media paths for `key`."""
+        slot = self._slots.get(key)
+        if slot is None or not slot.staged_attachments:
+            return ()
+        staged = tuple(slot.staged_attachments)
+        slot.staged_attachments.clear()
+        return staged
+
+    def clear_staged_attachments(self, key: TopicKey) -> int:
+        """Clears staged media paths for `key` and returns how many were removed."""
+        slot = self._slots.get(key)
+        if slot is None:
+            return 0
+        count = len(slot.staged_attachments)
+        slot.staged_attachments.clear()
+        return count
+
+
+def save_long_prompt_to_file(
+    text: str,
+    *,
+    target_dir: Path,
+    filename: str = "pasted_prompt.md",
+    threshold_chars: int = _DEFAULT_LONG_PROMPT_CHARS,
+) -> Path | None:
+    """Saves oversized user prompt text to a `.md` file when it exceeds `threshold_chars`."""
+    if len(text) <= threshold_chars:
+        return None
+    target_dir.mkdir(parents=True, exist_ok=True)
+    dest = target_dir / filename
+    dest.write_text(text, encoding="utf-8")
+    return dest
