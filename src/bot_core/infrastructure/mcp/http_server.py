@@ -69,11 +69,17 @@ class McpSessionBinding:
 
 @dataclass(frozen=True, slots=True)
 class McpToolCallbacks:
-    """Optional Telegram/automation tool callbacks injected into the MCP server."""
+    """Optional Telegram/automation/host tool callbacks injected into the MCP server."""
 
     send_file: Callable[[int, str, str | None], Awaitable[str]] | None = None
+    send_remote_file: Callable[[int, str, str, str | None], Awaitable[str]] | None = None
     rename_topic: Callable[[int, str, str | None], Awaitable[str]] | None = None
     manage_automation: Callable[[int, JsonObject], Awaitable[JsonObject]] | None = None
+    register_remote_host: Callable[[int, JsonObject], Awaitable[JsonObject]] | None = None
+    delete_remote_host: Callable[[int, str], Awaitable[JsonObject]] | None = None
+    get_bot_ssh_public_key: Callable[[], Awaitable[str]] | None = None
+    update_host_knowledge: Callable[[str, str, str], Awaitable[JsonObject]] | None = None
+    create_workspace_topic: Callable[[int, JsonObject], Awaitable[JsonObject]] | None = None
 
 
 def _tool_definitions() -> list[JsonValue]:
@@ -158,11 +164,12 @@ def _tool_definitions() -> list[JsonValue]:
         },
         {
             "name": "send_file",
-            "description": "Send a local file to the current Telegram topic.",
+            "description": "Send a local or remote (via SFTP when host is given) file to the current Telegram topic.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "path": {"type": "string"},
+                    "host": {"type": "string"},
                     "caption": {"type": "string"},
                 },
                 "required": ["path"],
@@ -195,6 +202,67 @@ def _tool_definitions() -> list[JsonValue]:
                     "wake_prompt": {"type": "string"},
                 },
                 "required": ["action"],
+            },
+        },
+        {
+            "name": "register_remote_host",
+            "description": "Register or update a managed SSH host, probe its capabilities, and generate its passport.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "alias": {"type": "string"},
+                    "hostname": {"type": "string"},
+                    "port": {"type": "integer", "default": 22},
+                    "identity_name": {"type": "string"},
+                    "jump_host_alias": {"type": "string"},
+                    "group_tag": {"type": "string", "default": "default"},
+                },
+                "required": ["alias", "hostname", "identity_name"],
+            },
+        },
+        {
+            "name": "delete_remote_host",
+            "description": "Delete a managed SSH host and remove its infrastructure passport.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "alias": {"type": "string"},
+                },
+                "required": ["alias"],
+            },
+        },
+        {
+            "name": "get_bot_ssh_public_key",
+            "description": "Return the bot's SSH public key (id_ed25519.pub) for onboarding new servers.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+            },
+        },
+        {
+            "name": "update_host_knowledge",
+            "description": "Append or replace AI Operational Notes in a host's infra-<alias>.md passport.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "alias": {"type": "string"},
+                    "section_markdown": {"type": "string"},
+                    "mode": {"type": "string", "enum": ["append", "replace"], "default": "append"},
+                },
+                "required": ["alias", "section_markdown"],
+            },
+        },
+        {
+            "name": "create_workspace_topic",
+            "description": "Create a new Telegram Forum workspace topic.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "workspace_path": {"type": "string"},
+                    "kind": {"type": "string"},
+                },
+                "required": ["title"],
             },
         },
     ]
@@ -539,8 +607,19 @@ class StreamableHttpMcpServer:
         topic_id: int,
         args: JsonObject,
     ) -> JsonValue:
-        """Dispatches Telegram/automation callback tools (`send_file`, `rename_topic`, `manage_automation`)."""
+        """Dispatches Telegram/automation callback tools."""
         if name == "send_file":
+            remote_host = _opt_str(args, "host")
+            if remote_host is not None and remote_host.strip():
+                if self._callbacks.send_remote_file is None:
+                    msg = "send_remote_file callback is not configured"
+                    raise RuntimeError(msg)
+                return await self._callbacks.send_remote_file(
+                    topic_id,
+                    remote_host.strip(),
+                    _req_str(args, "path"),
+                    _opt_str(args, "caption"),
+                )
             if self._callbacks.send_file is None:
                 msg = "send_file callback is not configured"
                 raise RuntimeError(msg)
@@ -565,6 +644,58 @@ class StreamableHttpMcpServer:
                 msg = "manage_automation callback is not configured"
                 raise RuntimeError(msg)
             return await self._callbacks.manage_automation(topic_id, args)
+
+        return await self._invoke_host_and_topic_tool(
+            name=name,
+            topic_id=topic_id,
+            args=args,
+        )
+
+    async def _invoke_host_and_topic_tool(
+        self,
+        *,
+        name: str,
+        topic_id: int,
+        args: JsonObject,
+    ) -> JsonValue:
+        """Dispatches host onboarding, SSH key, knowledge, and topic creation MCP tools."""
+        if name == "register_remote_host":
+            if self._callbacks.register_remote_host is None:
+                msg = "register_remote_host callback is not configured"
+                raise RuntimeError(msg)
+            return await self._callbacks.register_remote_host(topic_id, args)
+
+        if name == "delete_remote_host":
+            if self._callbacks.delete_remote_host is None:
+                msg = "delete_remote_host callback is not configured"
+                raise RuntimeError(msg)
+            return await self._callbacks.delete_remote_host(
+                topic_id,
+                _req_str(args, "alias"),
+            )
+
+        if name == "get_bot_ssh_public_key":
+            if self._callbacks.get_bot_ssh_public_key is None:
+                msg = "get_bot_ssh_public_key callback is not configured"
+                raise RuntimeError(msg)
+            return await self._callbacks.get_bot_ssh_public_key()
+
+        if name == "update_host_knowledge":
+            if self._callbacks.update_host_knowledge is None:
+                msg = "update_host_knowledge callback is not configured"
+                raise RuntimeError(msg)
+            mode = _opt_str(args, "mode")
+            return await self._callbacks.update_host_knowledge(
+                _req_str(args, "alias"),
+                _req_str(args, "section_markdown"),
+                mode if mode is not None else "append",
+            )
+
+        if name == "create_workspace_topic":
+            if self._callbacks.create_workspace_topic is None:
+                msg = "create_workspace_topic callback is not configured"
+                raise RuntimeError(msg)
+            return await self._callbacks.create_workspace_topic(topic_id, args)
 
         msg = f"Unknown ops tool: '{name}'"
         raise ValueError(msg)

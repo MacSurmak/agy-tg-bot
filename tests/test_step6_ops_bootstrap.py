@@ -49,7 +49,7 @@ from bot_core.presentation.handlers.ops import extract_media_descriptor
 _OWNER_ID: Final[int] = 990011
 _TOPIC_ID: Final[int] = 42
 _HTTP_OK: Final[int] = 200
-_EXPECTED_TOOLS: Final[int] = 8
+_EXPECTED_TOOLS: Final[int] = 13
 
 
 def _free_loopback_port() -> int:

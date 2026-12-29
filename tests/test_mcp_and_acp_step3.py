@@ -53,7 +53,7 @@ from bot_core.infrastructure.mcp.http_server import (
 from bot_core.infrastructure.secrets.redactor import SecretRedactor
 from bot_core.infrastructure.ssh.asyncssh_pool import SshEndpoint
 
-_EXPECTED_TOOLS_COUNT: Final[int] = 8
+_EXPECTED_TOOLS_COUNT: Final[int] = 13
 _HTTP_OK: Final[int] = 200
 _HTTP_UNAUTHORIZED: Final[int] = 401
 _TOPIC_ID: Final[int] = 42
